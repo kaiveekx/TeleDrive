@@ -2,6 +2,7 @@ package com.drdisagree.teledrive.core.mirror
 
 import com.drdisagree.teledrive.core.common.SafeLog
 import com.drdisagree.teledrive.core.crypto.DriveKeys
+import com.drdisagree.teledrive.core.crypto.KeyBackupCodec
 import com.drdisagree.teledrive.core.telegram.ChannelPermissions
 import com.drdisagree.teledrive.core.telegram.TelegramClient
 import com.drdisagree.teledrive.core.telegram.TelegramException
@@ -11,7 +12,6 @@ import com.drdisagree.teledrive.data.local.dao.MirrorDao
 import com.drdisagree.teledrive.data.local.dao.StorageChannelDao
 import com.drdisagree.teledrive.data.local.entity.MirrorMessageMapEntity
 import com.drdisagree.teledrive.data.local.entity.MirrorOutboxEntity
-import com.drdisagree.teledrive.data.remote.telegram.KeyBackupCodec
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -111,8 +111,10 @@ class MirrorCoordinator(
         val parts = filePartDao.partsOf(fileId)
         val messageIds = if (parts.isNotEmpty()) {
             parts.sortedBy { it.partIndex }.map { it.messageId }.distinct()
-        } else {
+        } else if (primaryMessageId > 0L) {
             listOf(primaryMessageId)
+        } else {
+            return
         }
 
         mirrorDao.insertOutbox(

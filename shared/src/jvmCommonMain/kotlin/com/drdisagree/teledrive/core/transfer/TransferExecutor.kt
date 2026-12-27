@@ -508,7 +508,7 @@ class TransferExecutor(
                             }
 
                             finishPreview(preview, first.messageId)
-                            mirrorCoordinator?.onFileUploaded(chatId, entity.id, first.messageId)
+                            mirrorCoordinator?.onFileUploaded(chatId, entity.id, first.messageId ?: 0L)
                             if (check == UploadCheck.VERIFIED) {
                                 releaseLocalCopy(transfer.type, entity, localPath, contentHash)
                             }
