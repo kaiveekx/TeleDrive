@@ -18,7 +18,6 @@ import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.DelicateCoroutinesApi
 import kotlinx.coroutines.Dispatchers
@@ -956,7 +955,7 @@ class TdLibTelegramClient(
                 send(
                     TdApi.ForwardMessages(
                         toChatId,
-                        0L,
+                        null,
                         fromChatId,
                         chunk.toLongArray(),
                         null,
