@@ -1,7 +1,7 @@
 package com.drdisagree.teledrive.data.repository
 
-import android.content.Context
 import com.drdisagree.teledrive.core.common.SafeLog
+import com.drdisagree.teledrive.core.files.AppStoragePaths
 import com.drdisagree.teledrive.data.local.database.TeleDriveDatabase
 import com.drdisagree.teledrive.domain.repository.CacheRepository
 import java.io.File
@@ -11,7 +11,7 @@ import java.io.File
  * Telegram files stay untouched.
  */
 class AndroidLocalDataWiper(
-    private val context: Context,
+    private val storagePaths: AppStoragePaths,
     private val database: TeleDriveDatabase,
     private val cacheRepository: CacheRepository
 ) : LocalDataWiper {
@@ -24,11 +24,11 @@ class AndroidLocalDataWiper(
             .onFailure { SafeLog.w(TAG, "Database clear failed during wipe", it) }
 
         for (name in APP_DIRECTORIES) {
-            runCatching { File(context.filesDir, name).deleteRecursively() }
+            runCatching { File(storagePaths.filesDir, name).deleteRecursively() }
         }
 
         for (name in CACHE_ENTRIES) {
-            runCatching { File(context.cacheDir, name).deleteRecursively() }
+            runCatching { File(storagePaths.cacheDir, name).deleteRecursively() }
         }
 
         SafeLog.d(TAG, "Local drive data cleared")

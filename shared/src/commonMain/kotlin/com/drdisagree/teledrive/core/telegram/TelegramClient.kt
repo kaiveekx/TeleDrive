@@ -72,6 +72,9 @@ interface TelegramClient {
 
     suspend fun logout()
 
+    /** Closes the local TDLib instance without invalidating the remote Telegram session. */
+    suspend fun shutdown() = Unit
+
     suspend fun getCurrentUser(): TelegramUser
 
     suspend fun getLimits(): TelegramLimits

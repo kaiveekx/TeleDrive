@@ -23,6 +23,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
@@ -58,6 +60,7 @@ fun OnboardingScreen(
     viewModel: OnboardingViewModel = koinViewModel()
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val canCancelAdd by viewModel.canCancelAddAccount.collectAsStateWithLifecycle()
 
     if (state.step == OnboardingStep.DONE) {
         onFinished()
@@ -72,6 +75,14 @@ fun OnboardingScreen(
                 .imePadding()
         ) {
             Spacer(Modifier.height(20.dp))
+            if (canCancelAdd) {
+                TextButton(
+                    onClick = viewModel::cancelAddAccount,
+                    modifier = Modifier.padding(horizontal = PAGE_PADDING)
+                ) {
+                    Text("Cancel & return to previous account")
+                }
+            }
             StepHeader(
                 step = state.step,
                 modifier = Modifier.padding(horizontal = PAGE_PADDING)

@@ -2,6 +2,8 @@ package com.drdisagree.teledrive.presentation.onboarding
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.drdisagree.teledrive.core.account.AccountSwitcher
+import com.drdisagree.teledrive.core.account.NoopAccountSwitcher
 import com.drdisagree.teledrive.core.common.AppError
 import com.drdisagree.teledrive.core.common.AppResult
 import com.drdisagree.teledrive.core.telegram.CodeDeliveryChannel
@@ -23,11 +25,14 @@ import com.drdisagree.teledrive.resources.onboarding_api_id_number
 import com.drdisagree.teledrive.resources.onboarding_enter_phone
 import com.drdisagree.teledrive.resources.onboarding_no_account
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.launchIn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
@@ -40,8 +45,19 @@ class OnboardingViewModel(
     private val maintenanceScheduler: MaintenanceScheduler,
     private val channelRepository: ChannelRepository,
     private val standardFolderPaths: StandardFolderPaths,
-    private val platformCapabilities: PlatformCapabilities
+    private val platformCapabilities: PlatformCapabilities,
+    private val accountSwitcher: AccountSwitcher = NoopAccountSwitcher
 ) : ViewModel() {
+
+    val canCancelAddAccount: StateFlow<Boolean> = accountSwitcher.previousAccountId
+        .map { it != null }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, accountSwitcher.previousAccountId.value != null)
+
+    fun cancelAddAccount() {
+        viewModelScope.launch {
+            accountSwitcher.cancelAddAccount()
+        }
+    }
 
     private val _uiState = MutableStateFlow(
         OnboardingUiState(

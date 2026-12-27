@@ -7,24 +7,40 @@ import androidx.activity.compose.LocalActivity
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.FastForward
+import androidx.compose.material.icons.rounded.FastRewind
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
 import com.drdisagree.teledrive.presentation.preview.player.AdjustmentHud
 import com.drdisagree.teledrive.resources.Res
 import com.drdisagree.teledrive.resources.player_toggle_controls
@@ -40,7 +56,9 @@ import org.jetbrains.compose.resources.stringResource
 @Composable
 fun PlayerGestureArea(
     onTap: () -> Unit,
+    onDoubleTapSeek: (forward: Boolean) -> Unit,
     onAdjustStart: () -> Unit,
+    seekEnabled: Boolean,
     dragEnabled: Boolean,
     chromeVisible: Boolean,
     modifier: Modifier = Modifier
@@ -48,6 +66,8 @@ fun PlayerGestureArea(
     val context = LocalContext.current
     val activity = LocalActivity.current
     val tap by rememberUpdatedState(onTap)
+    val seekCallback by rememberUpdatedState(onDoubleTapSeek)
+    val seekAllowed by rememberUpdatedState(seekEnabled)
     val adjustStart by rememberUpdatedState(onAdjustStart)
 
     val audioManager = remember(context) { context.getSystemService(AudioManager::class.java) }
@@ -65,6 +85,8 @@ fun PlayerGestureArea(
         )
     }
     var adjustment by remember { mutableStateOf<AdjustmentLevel?>(null) }
+    var seekFeedback by remember { mutableStateOf<SeekFeedback?>(null) }
+    var seekFeedbackTick by remember { mutableIntStateOf(0) }
 
     LaunchedEffect(chromeVisible) {
         if (chromeVisible) adjustment = null
@@ -74,6 +96,12 @@ fun PlayerGestureArea(
         if (adjustment == null) return@LaunchedEffect
         delay(HUD_TIMEOUT_MS.milliseconds)
         adjustment = null
+    }
+
+    LaunchedEffect(seekFeedback?.tick) {
+        if (seekFeedback == null) return@LaunchedEffect
+        delay(HUD_TIMEOUT_MS.milliseconds)
+        seekFeedback = null
     }
 
     val toggleControlsLabel = stringResource(Res.string.player_toggle_controls)
@@ -89,7 +117,29 @@ fun PlayerGestureArea(
                     }
                 }
                 .pointerInput(Unit) {
-                    detectTapGestures { tap() }
+                    detectTapGestures(
+                        onTap = { tap() },
+                        onDoubleTap = { offset ->
+                            if (!seekAllowed) {
+                                tap()
+                                return@detectTapGestures
+                            }
+                            val forward = offset.x >= size.width / 2f
+                            seekCallback(forward)
+                            val sameDirection = seekFeedback?.forward == forward
+                            val nextSeconds = if (sameDirection) {
+                                (seekFeedback?.seconds ?: 0) + SEEK_STEP_SECONDS
+                            } else {
+                                SEEK_STEP_SECONDS
+                            }
+                            seekFeedbackTick++
+                            seekFeedback = SeekFeedback(
+                                forward = forward,
+                                seconds = nextSeconds,
+                                tick = seekFeedbackTick
+                            )
+                        }
+                    )
                 }
                 .pointerInput(dragEnabled, maxVolume) {
                     if (!dragEnabled) return@pointerInput
@@ -132,6 +182,47 @@ fun PlayerGestureArea(
         ) {
             adjustment?.let { AdjustmentHud(it) }
         }
+
+        AnimatedVisibility(
+            visible = seekFeedback != null,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier
+                .align(if (seekFeedback?.forward == true) Alignment.CenterEnd else Alignment.CenterStart)
+                .padding(horizontal = 32.dp)
+        ) {
+            seekFeedback?.let { SeekHud(it) }
+        }
+    }
+}
+
+private data class SeekFeedback(
+    val forward: Boolean,
+    val seconds: Int,
+    val tick: Int
+)
+
+@Composable
+private fun SeekHud(feedback: SeekFeedback) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        modifier = Modifier
+            .clip(RoundedCornerShape(24.dp))
+            .background(Color.Black.copy(alpha = 0.68f))
+            .padding(horizontal = 16.dp, vertical = 10.dp)
+    ) {
+        Icon(
+            imageVector = if (feedback.forward) Icons.Rounded.FastForward else Icons.Rounded.FastRewind,
+            contentDescription = null,
+            tint = Color.White,
+            modifier = Modifier.size(20.dp)
+        )
+        Text(
+            text = if (feedback.forward) "+${feedback.seconds}s" else "-${feedback.seconds}s",
+            style = MaterialTheme.typography.labelLarge,
+            color = Color.White
+        )
     }
 }
 
@@ -161,3 +252,4 @@ private const val DRAG_RANGE = 0.7f
 private const val DEFAULT_BRIGHTNESS = 0.5f
 private const val MAX_SYSTEM_BRIGHTNESS = 255f
 private const val HUD_TIMEOUT_MS = 900L
+private const val SEEK_STEP_SECONDS = 10

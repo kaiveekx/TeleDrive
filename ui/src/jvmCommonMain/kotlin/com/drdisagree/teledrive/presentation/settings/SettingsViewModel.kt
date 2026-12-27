@@ -2,6 +2,9 @@ package com.drdisagree.teledrive.presentation.settings
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.drdisagree.teledrive.core.account.AccountSlot
+import com.drdisagree.teledrive.core.account.AccountSwitcher
+import com.drdisagree.teledrive.core.account.NoopAccountSwitcher
 import com.drdisagree.teledrive.core.common.AppError
 import com.drdisagree.teledrive.core.common.AppResult
 import com.drdisagree.teledrive.core.files.DeleteConsentRequest
@@ -86,8 +89,13 @@ class SettingsViewModel(
     private val spaceCleanupScheduler: SpaceCleanupScheduler,
     private val transferRepository: TransferRepository,
     private val networkMonitor: NetworkMonitor,
-    private val powerMonitor: PowerMonitor
+    private val powerMonitor: PowerMonitor,
+    private val accountSwitcher: AccountSwitcher = NoopAccountSwitcher
 ) : ViewModel() {
+
+    val multiAccountSupported: Boolean get() = accountSwitcher.isSupported
+    val savedAccounts: StateFlow<List<AccountSlot>> = accountSwitcher.accounts
+    val activeAccountId: StateFlow<String> = accountSwitcher.activeAccountId
 
     private val user = MutableStateFlow<TelegramUser?>(null)
 
@@ -133,8 +141,35 @@ class SettingsViewModel(
 
     private suspend fun loadUser() {
         when (val result = telegramAuthRepository.getCurrentUser()) {
-            is AppResult.Success -> user.value = result.value
+            is AppResult.Success -> {
+                user.value = result.value
+                accountSwitcher.syncActiveProfile(result.value)
+            }
             is AppResult.Failure -> Unit
+        }
+    }
+
+    fun switchAccount(accountId: String) {
+        viewModelScope.launch {
+            accountSwitcher.switchTo(accountId).onFailure { error ->
+                _messages.tryEmit(UiText.Dynamic(error.message ?: "Unable to switch account"))
+            }
+        }
+    }
+
+    fun addNewAccount() {
+        viewModelScope.launch {
+            accountSwitcher.addNewAccount().onFailure { error ->
+                _messages.tryEmit(UiText.Dynamic(error.message ?: "Unable to add account"))
+            }
+        }
+    }
+
+    fun removeAccount(accountId: String) {
+        viewModelScope.launch {
+            accountSwitcher.removeAccount(accountId).onFailure { error ->
+                _messages.tryEmit(UiText.Dynamic(error.message ?: "Unable to remove account"))
+            }
         }
     }
 

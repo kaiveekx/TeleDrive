@@ -1,18 +1,35 @@
 package com.drdisagree.teledrive.presentation.settings.sections
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Logout
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material.icons.filled.Sync
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.drdisagree.teledrive.core.account.AccountSlot
 import com.drdisagree.teledrive.core.telegram.TelegramConnectionState
 import com.drdisagree.teledrive.presentation.settings.SettingsClickRow
 import com.drdisagree.teledrive.presentation.settings.SettingsGroup
@@ -46,6 +63,9 @@ internal fun AccountSection(
     onLogout: () -> Unit
 ) {
     val indexedSoFar by viewModel.indexedSoFar.collectAsStateWithLifecycle()
+    val savedAccounts by viewModel.savedAccounts.collectAsStateWithLifecycle()
+    val activeAccountId by viewModel.activeAccountId.collectAsStateWithLifecycle()
+    var pendingRemove by remember { mutableStateOf<AccountSlot?>(null) }
 
     AccountHeader(
         photoPath = state.user?.photoPath,
@@ -111,5 +131,95 @@ internal fun AccountSection(
                 onClick = onLogout
             )
         }
+    }
+
+    if (viewModel.multiAccountSupported) {
+        SettingsGroup {
+            savedAccounts.forEach { slot ->
+                val isActive = slot.id == activeAccountId
+                add {
+                    SettingsClickRow(
+                        leading = {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .clip(CircleShape)
+                                    .background(
+                                        if (isActive) MaterialTheme.colorScheme.primaryContainer
+                                        else MaterialTheme.colorScheme.surfaceContainerHighest
+                                    )
+                            ) {
+                                Text(
+                                    text = slot.initials,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = if (isActive) MaterialTheme.colorScheme.onPrimaryContainer
+                                    else MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        },
+                        title = slot.label,
+                        subtitle = buildString {
+                            slot.username?.takeIf { it.isNotBlank() }?.let { append("@$it · ") }
+                            slot.phone?.takeIf { it.isNotBlank() }?.let {
+                                append(if (it.startsWith("+")) it else "+$it")
+                                append(" · ")
+                            }
+                            append(if (isActive) "Active" else "Tap to switch")
+                        },
+                        onClick = { if (!isActive) viewModel.switchAccount(slot.id) },
+                        trailing = {
+                            if (isActive) {
+                                Icon(
+                                    imageVector = Icons.Filled.CheckCircle,
+                                    contentDescription = "Active",
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                            } else if (slot.id != AccountSlot.DEFAULT_ACCOUNT_ID) {
+                                IconButton(onClick = { pendingRemove = slot }) {
+                                    Icon(
+                                        imageVector = Icons.Filled.DeleteOutline,
+                                        contentDescription = "Remove account",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+                    )
+                }
+            }
+
+            add {
+                SettingsClickRow(
+                    icon = Icons.Filled.PersonAdd,
+                    title = "Add account",
+                    subtitle = "Sign in to another Telegram account",
+                    onClick = { viewModel.addNewAccount() }
+                )
+            }
+        }
+    }
+
+    pendingRemove?.let { target ->
+        AlertDialog(
+            onDismissRequest = { pendingRemove = null },
+            title = { Text("Remove account?") },
+            text = { Text("Remove local session and index for ${target.label}? Your files in Telegram stay untouched.") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        viewModel.removeAccount(target.id)
+                        pendingRemove = null
+                    }
+                ) {
+                    Text("Remove", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingRemove = null }) {
+                    Text("Cancel")
+                }
+            }
+        )
     }
 }

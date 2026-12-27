@@ -26,6 +26,7 @@ fun SettingsClickRow(
     titleColor: Color? = null,
     trailing: (@Composable () -> Unit)? = null,
     icon: ImageVector? = null,
+    leading: (@Composable () -> Unit)? = null,
     enabled: Boolean = true
 ) {
     Row(
@@ -38,7 +39,12 @@ fun SettingsClickRow(
             .padding(horizontal = SettingsRowHorizontalPadding, vertical = SettingsRowVerticalPadding),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        RowIcon(icon, titleColor)
+        if (leading != null) {
+            leading()
+            Spacer(Modifier.width(16.dp))
+        } else {
+            RowIcon(icon, titleColor)
+        }
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 title,

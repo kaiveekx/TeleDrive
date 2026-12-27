@@ -7,6 +7,7 @@ import android.os.Build
 import android.util.Base64
 import com.drdisagree.teledrive.BuildConfig
 import com.drdisagree.teledrive.core.common.SafeLog
+import com.drdisagree.teledrive.core.files.AppStoragePaths
 import com.drdisagree.teledrive.core.common.runCatchingCancellable
 import com.drdisagree.teledrive.domain.model.Country
 import com.drdisagree.teledrive.domain.model.LinkMetadata
@@ -50,6 +51,7 @@ import org.drinkless.tdlib.TdApi
 
 class TdLibTelegramClient(
     private val context: Context,
+    private val storagePaths: AppStoragePaths,
     private val databaseKeyProvider: TdlibDatabaseKeyProvider,
     private val pacer: TelegramPacer
 ) : TelegramClient {
@@ -232,7 +234,7 @@ class TdLibTelegramClient(
             return
         }
 
-        val base = File(context.filesDir, "tdlib")
+        val base = File(storagePaths.filesDir, "tdlib")
         val parameters = TdApi.SetTdlibParameters().apply {
             useTestDc = false
             databaseDirectory = File(base, "db").absolutePath
@@ -343,7 +345,7 @@ class TdLibTelegramClient(
             parametersReady = false
         }
 
-        File(context.filesDir, "tdlib").deleteRecursively()
+        File(storagePaths.filesDir, "tdlib").deleteRecursively()
         start(current)
     }
 
@@ -386,7 +388,19 @@ class TdLibTelegramClient(
             _authState.value = TelegramAuthState.Closed
         }
 
-        File(context.filesDir, "tdlib").deleteRecursively()
+        File(storagePaths.filesDir, "tdlib").deleteRecursively()
+    }
+
+    override suspend fun shutdown() {
+        runCatching { send(TdApi.Close()) }
+        withTimeoutOrNull(CLOSE_WAIT_LIMIT_MS.milliseconds) {
+            _authState.first { it == TelegramAuthState.Closed }
+        }
+        clientMutex.withLock {
+            client = null
+            parametersReady = false
+            _authState.value = TelegramAuthState.Closed
+        }
     }
 
     override suspend fun getCurrentUser(): TelegramUser {
@@ -1234,7 +1248,7 @@ class TdLibTelegramClient(
 
     override suspend fun clearDownloadedFiles() {
         if (client == null) {
-            File(File(context.filesDir, "tdlib"), "files").deleteRecursively()
+            File(File(storagePaths.filesDir, "tdlib"), "files").deleteRecursively()
             return
         }
 

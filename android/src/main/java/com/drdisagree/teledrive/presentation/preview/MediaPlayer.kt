@@ -511,7 +511,15 @@ fun MediaPlayer(
                         notifyControls(!visibleControls)
                     }
                 },
+                onDoubleTapSeek = { forward ->
+                    val current = player ?: return@PlayerGestureArea
+                    val delta = if (forward) 10_000L else -10_000L
+                    val duration = current.duration.takeIf { it > 0L } ?: Long.MAX_VALUE
+                    current.seekTo((current.currentPosition + delta).coerceIn(0L, duration))
+                    interactionTick++
+                },
                 onAdjustStart = { if (visibleControls) notifyControls(false) },
+                seekEnabled = !locked,
                 dragEnabled = !locked && !audioOnly,
                 chromeVisible = controlsVisible,
                 modifier = Modifier.matchParentSize()

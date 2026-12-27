@@ -5,6 +5,8 @@ import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.core.Preferences
 import androidx.room.Room
 import androidx.sqlite.driver.bundled.BundledSQLiteDriver
+import com.drdisagree.teledrive.core.account.AccountSwitcher
+import com.drdisagree.teledrive.core.account.NoopAccountSwitcher
 import com.drdisagree.teledrive.core.crypto.CredentialCipher
 import com.drdisagree.teledrive.core.crypto.FileWrappedKeyRepository
 import com.drdisagree.teledrive.core.crypto.KeyBackupCodec
@@ -139,6 +141,7 @@ val desktopModule = module {
         sharedUiModule
     )
 
+    single<AccountSwitcher> { NoopAccountSwitcher }
     singleOf(::DesktopStoragePaths) bind AppStoragePaths::class
 
     single<CredentialCipher> {
