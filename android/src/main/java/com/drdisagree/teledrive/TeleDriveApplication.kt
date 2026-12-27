@@ -1,6 +1,7 @@
 package com.drdisagree.teledrive
 
 import android.app.Application
+import androidx.work.WorkManager
 import coil3.ImageLoader
 import coil3.PlatformContext
 import coil3.SingletonImageLoader
@@ -31,6 +32,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import org.koin.android.ext.koin.androidContext
 import org.koin.androidx.workmanager.koin.workManagerFactory
 import org.koin.core.context.GlobalContext
@@ -55,7 +57,9 @@ class TeleDriveApplication : Application(), SingletonImageLoader.Factory {
 
         startKoin {
             androidContext(this@TeleDriveApplication)
-            workManagerFactory()
+            if (!WorkManager.isInitialized()) {
+                workManagerFactory()
+            }
             modules(appModules)
         }
 
@@ -70,6 +74,7 @@ class TeleDriveApplication : Application(), SingletonImageLoader.Factory {
 
     private fun startSession() {
         val koin = GlobalContext.get()
+        SingletonImageLoader.setUnsafe(koin.get<ImageLoader>())
         val appNotifications = koin.get<AppNotifications>()
         val mediaStoreWatcher = koin.get<MediaStoreWatcher>()
         val proxyFailover = koin.get<ProxyFailover>()
@@ -115,16 +120,21 @@ class TeleDriveApplication : Application(), SingletonImageLoader.Factory {
 
     suspend fun reloadAccountSession() {
         reloadMutex.withLock {
-            sessionJob?.cancel()
-            sessionJob = null
-            stopKoin()
-            startKoin {
-                androidContext(this@TeleDriveApplication)
-                workManagerFactory()
-                modules(appModules)
+            withContext(Dispatchers.Main.immediate) {
+                sessionJob?.cancel()
+                sessionJob = null
+                runCatching { GlobalContext.get().get<ImageLoader>().shutdown() }
+                stopKoin()
+                startKoin {
+                    androidContext(this@TeleDriveApplication)
+                    if (!WorkManager.isInitialized()) {
+                        workManagerFactory()
+                    }
+                    modules(appModules)
+                }
+                startSession()
+                _sessionEpoch.value = _sessionEpoch.value + 1
             }
-            startSession()
-            _sessionEpoch.value = _sessionEpoch.value + 1
         }
     }
 }
