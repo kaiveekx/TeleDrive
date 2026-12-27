@@ -23,6 +23,7 @@ data class StorageChannelEntity(
     val mirrorTargetChatId: Long? = null,
     val mirrorStatus: String? = null,
     val mirrorLastError: String? = null,
+    val isMirrorVault: Boolean = false,
     val addedAt: Long,
     val lastOpenedAt: Long
 )

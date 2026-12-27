@@ -102,4 +102,7 @@ interface StorageChannelDao {
 
     @Query("SELECT EXISTS(SELECT 1 FROM storage_channels WHERE mirrorTargetChatId = :chatId)")
     suspend fun isMirrorTarget(chatId: Long): Boolean
+
+    @Query("UPDATE storage_channels SET isMirrorVault = :isVault WHERE chatId = :chatId")
+    suspend fun setIsMirrorVault(chatId: Long, isVault: Boolean)
 }

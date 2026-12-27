@@ -772,8 +772,14 @@ class TdLibTelegramClient(
                 val supergroup = send(TdApi.GetSupergroup(type.supergroupId))
                 if (!supergroup.isOwnPrivate()) return@nullIfInaccessible null
 
-                if (!isDriveTitle(chat.title)) {
-                    val fullInfo = send(TdApi.GetSupergroupFullInfo(type.supergroupId))
+                val fullInfo = send(TdApi.GetSupergroupFullInfo(type.supergroupId))
+                val isVault = fullInfo.description.contains(MIRROR_VAULT_MARKER)
+                if (isVault && supergroup.status !is TdApi.ChatMemberStatusCreator) {
+                    // Never expose another account's mirror vault as a normal drive on Main.
+                    return@nullIfInaccessible null
+                }
+
+                if (!isVault && !isDriveTitle(chat.title)) {
                     if (!fullInfo.description.contains(STORAGE_CHAT_MARKER)) {
                         return@nullIfInaccessible null
                     }
@@ -783,7 +789,8 @@ class TdLibTelegramClient(
                     chatId = chatId,
                     title = chat.title,
                     photoPath = chat.photo?.small?.local?.path?.takeIf { it.isNotEmpty() },
-                    documentCount = documentCount(chatId)
+                    documentCount = documentCount(chatId),
+                    isMirrorVault = isVault
                 )
             }
         }
@@ -815,6 +822,10 @@ class TdLibTelegramClient(
         if (!type.isChannel) return@runCatching false
 
         val fullInfo = send(TdApi.GetSupergroupFullInfo(type.supergroupId))
+        if (fullInfo.description.contains(MIRROR_VAULT_MARKER)) {
+            val supergroup = send(TdApi.GetSupergroup(type.supergroupId))
+            return@runCatching supergroup.status is TdApi.ChatMemberStatusCreator
+        }
         if (fullInfo.description.contains(STORAGE_CHAT_MARKER)) return@runCatching true
         if (!isDriveTitle(chat.title)) return@runCatching false
         if (!isOwnPrivateChannel(type.supergroupId)) return@runCatching false
@@ -893,14 +904,20 @@ class TdLibTelegramClient(
                 }
                 if (!canPost) return@nullIfInaccessible null
 
+                val fullInfo = runCatching {
+                    send(TdApi.GetSupergroupFullInfo(type.supergroupId))
+                }.getOrNull()
+                val isVault = fullInfo?.description?.contains(MIRROR_VAULT_MARKER) == true
+
                 StorageChannel(
                     chatId = chatId,
                     title = chat.title,
                     photoPath = chat.photo?.small?.local?.path?.takeIf { it.isNotEmpty() },
-                    documentCount = 0
+                    documentCount = 0,
+                    isMirrorVault = isVault
                 )
             }
-        }
+        }.sortedByDescending { it.isMirrorVault }
     }.getOrDefault(emptyList())
 
     override suspend fun forwardMessagesCopy(
@@ -1019,12 +1036,31 @@ class TdLibTelegramClient(
         posterUsername: String?
     ): Result<StorageChannel> = runCatching {
         awaitAuthorized()
+        val desiredTitle = title.ifBlank { "TeleDrive Vault" }
+
+        // Reuse an existing Mirror Vault owned by this account instead of creating duplicates.
+        val existingVault = listWritableChannels().firstOrNull { candidate ->
+            if (!candidate.isMirrorVault) return@firstOrNull false
+            val perms = inspectChannelPermissions(candidate.chatId)
+            perms?.isCreator == true
+        }
+        if (existingVault != null) {
+            addChannelAdmin(
+                chatId = existingVault.chatId,
+                userId = posterUserId,
+                phone = posterPhone,
+                username = posterUsername,
+                postOnly = true
+            ).getOrThrow()
+            return@runCatching existingVault
+        }
+
         val chat = send(
             TdApi.CreateNewSupergroupChat(
-                title.ifBlank { "TeleDrive Vault" },
+                desiredTitle,
                 false,
                 true,
-                STORAGE_CHAT_MARKER,
+                MIRROR_VAULT_MARKER,
                 null,
                 0,
                 false
@@ -1042,7 +1078,8 @@ class TdLibTelegramClient(
             chatId = chat.id,
             title = chat.title,
             photoPath = null,
-            documentCount = 0
+            documentCount = 0,
+            isMirrorVault = true
         )
     }
 
@@ -1791,6 +1828,7 @@ class TdLibTelegramClient(
         private const val FORWARD_BATCH_SIZE = 100
         private const val FORWARD_SEND_TIMEOUT_MS = 30_000L
         const val STORAGE_CHAT_MARKER = "#teledrive-storage"
+        const val MIRROR_VAULT_MARKER = "#teledrive-mirror-vault"
     }
 }
 

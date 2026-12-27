@@ -40,10 +40,11 @@ import com.drdisagree.teledrive.core.telegram.StorageChannel
 import com.drdisagree.teledrive.data.local.entity.StorageChannelEntity
 
 private enum class WizardStep {
+    LOCK_ROLES,
     PICK_MODE,
     MODE1_SETUP,
-    MODE2_STEP1_BACKUP,
-    MODE2_STEP2_MAIN
+    MODE2_STEP1_CREATE_ON_BACKUP,
+    MODE2_STEP2_LINK_ON_MAIN
 }
 
 @Composable
@@ -64,17 +65,38 @@ internal fun DriveSafetyWizardDialog(
     onEnableMirror: (Long) -> Unit,
     onDisableMirror: () -> Unit
 ) {
-    var step by remember { mutableStateOf(WizardStep.PICK_MODE) }
+    val allSlots = remember(activeSlot, otherAccounts) {
+        listOfNotNull(activeSlot) + otherAccounts
+    }
+    var mainAccountId by remember {
+        mutableStateOf(
+            allSlots.firstOrNull { it.id == AccountSlot.DEFAULT_ACCOUNT_ID }?.id
+                ?: activeSlot?.id
+                ?: ""
+        )
+    }
+    var backupAccountId by remember {
+        mutableStateOf(
+            allSlots.firstOrNull { it.id != mainAccountId }?.id ?: ""
+        )
+    }
+    var step by remember { mutableStateOf(WizardStep.LOCK_ROLES) }
+
+    val mainSlot = allSlots.firstOrNull { it.id == mainAccountId }
+    val backupSlot = allSlots.firstOrNull { it.id == backupAccountId }
+    val isCurrentlyMain = activeSlot?.id == mainAccountId
+    val isCurrentlyBackup = activeSlot?.id == backupAccountId
 
     AlertDialog(
         onDismissRequest = onDismiss,
         title = {
             Text(
                 when (step) {
-                    WizardStep.PICK_MODE -> "Backup Safety Setup"
-                    WizardStep.MODE1_SETUP -> "Mode 1: Shared Admin"
-                    WizardStep.MODE2_STEP1_BACKUP -> "Mode 2 · Step 1 (Backup Account)"
-                    WizardStep.MODE2_STEP2_MAIN -> "Mode 2 · Step 2 (Main Account)"
+                    WizardStep.LOCK_ROLES -> "Step 1 · Confirm Account Roles"
+                    WizardStep.PICK_MODE -> "Step 2 · Choose Safety Mode"
+                    WizardStep.MODE1_SETUP -> "Mode 1 · Shared Admin"
+                    WizardStep.MODE2_STEP1_CREATE_ON_BACKUP -> "Mode 2 · Create Vault on Backup"
+                    WizardStep.MODE2_STEP2_LINK_ON_MAIN -> "Mode 2 · Link Vault on Main"
                 }
             )
         },
@@ -85,7 +107,6 @@ internal fun DriveSafetyWizardDialog(
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                // Always show which account is currently active so roles never flip accidentally.
                 Surface(
                     color = MaterialTheme.colorScheme.secondaryContainer,
                     shape = MaterialTheme.shapes.medium,
@@ -98,7 +119,18 @@ internal fun DriveSafetyWizardDialog(
                             color = MaterialTheme.colorScheme.onSecondaryContainer
                         )
                         Text(
-                            text = activeSlot?.label ?: "Current Account",
+                            text = buildString {
+                                append(activeSlot?.label ?: "Current Account")
+                                if (step != WizardStep.LOCK_ROLES) {
+                                    append(
+                                        when {
+                                            isCurrentlyMain -> " (MAIN)"
+                                            isCurrentlyBackup -> " (BACKUP)"
+                                            else -> ""
+                                        }
+                                    )
+                                }
+                            },
                             style = MaterialTheme.typography.titleSmall,
                             color = MaterialTheme.colorScheme.onSecondaryContainer
                         )
@@ -107,7 +139,7 @@ internal fun DriveSafetyWizardDialog(
 
                 if (otherAccounts.isEmpty()) {
                     Text(
-                        "You need a 2nd Telegram account added before configuring Shared Admin or Multi-Sync Mirror.",
+                        "Add your 2nd Telegram account first so TeleDrive can lock Main vs Backup roles.",
                         style = MaterialTheme.typography.bodyMedium
                     )
                     Button(
@@ -123,63 +155,89 @@ internal fun DriveSafetyWizardDialog(
                 }
 
                 when (step) {
-                    WizardStep.PICK_MODE -> {
+                    WizardStep.LOCK_ROLES -> {
                         Text(
-                            "Choose how your 2nd account protects your files:",
-                            style = MaterialTheme.typography.bodyMedium
+                            "Lock which account is your daily MAIN account and which is your BACKUP safety account:",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
 
+                        RoleCard(label = "MAIN (Daily Uploads)", account = mainSlot)
+                        RoleCard(label = "BACKUP (Safety Owner)", account = backupSlot)
+
+                        OutlinedButton(
+                            onClick = {
+                                val oldMain = mainAccountId
+                                mainAccountId = backupAccountId
+                                backupAccountId = oldMain
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Icon(Icons.Filled.SwapHoriz, null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.size(6.dp))
+                            Text("Swap Main & Backup Roles")
+                        }
+
+                        Button(
+                            onClick = { step = WizardStep.PICK_MODE },
+                            enabled = mainSlot != null && backupSlot != null && mainSlot.id != backupSlot.id,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("Continue →")
+                        }
+                    }
+
+                    WizardStep.PICK_MODE -> {
                         ModeCard(
                             icon = { Icon(Icons.Filled.AdminPanelSettings, null) },
                             title = "Mode 1 · Shared Admin",
-                            description = "Both accounts share 1 channel. Simple, protects against account ban/lockout, but deletes sync to both.",
+                            description = "Both accounts share 1 channel. Protects against account ban/lockout, but deletes sync to both.",
                             onClick = { step = WizardStep.MODE1_SETUP }
                         )
 
                         ModeCard(
                             icon = { Icon(Icons.Filled.CloudSync, null) },
                             title = "Mode 2 · Multi-Sync Mirror (Safest)",
-                            description = "Main account uploads to Channel 1; Telegram auto-copies to Channel 2 owned by Backup account. Deletes on Main never delete Channel 2.",
+                            description = "Backup account owns a separate Mirror Vault. Main account can only post to it — never delete.",
                             onClick = {
                                 onRefreshChannels()
-                                step = WizardStep.MODE2_STEP1_BACKUP
+                                step = if (isCurrentlyBackup) {
+                                    WizardStep.MODE2_STEP1_CREATE_ON_BACKUP
+                                } else {
+                                    val hasVault = writableChannels.any { it.isMirrorVault }
+                                    if (hasVault) WizardStep.MODE2_STEP2_LINK_ON_MAIN
+                                    else WizardStep.MODE2_STEP1_CREATE_ON_BACKUP
+                                }
                             }
                         )
+
+                        TextButton(onClick = { step = WizardStep.LOCK_ROLES }) {
+                            Text("← Change Roles")
+                        }
                     }
 
                     WizardStep.MODE1_SETUP -> {
-                        Text(
-                            "Tip: For maximum safety, create the channel while signed into your BACKUP account (Owner), then promote your MAIN account as Admin.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-
+                        val otherForMode1 = if (isCurrentlyMain) backupSlot else mainSlot
                         channelPerms?.let { perms ->
                             Text(
                                 text = "Current channel '${perms.title}': " +
-                                    (perms.adminCount?.let { "$it admin(s)" } ?: "permissions verified") +
+                                    (perms.adminCount?.let { "$it admin(s)" } ?: "verified") +
                                     if (perms.isCreator) " · You are Owner" else " · You are Admin",
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.primary
                             )
                         }
 
-                        HorizontalDivider()
-                        Text(
-                            "Promote another saved account on this channel:",
-                            style = MaterialTheme.typography.labelLarge
-                        )
-
-                        otherAccounts.forEach { slot ->
-                            OutlinedButton(
+                        if (otherForMode1 != null) {
+                            Button(
                                 onClick = {
-                                    onPromoteAdmin(slot)
+                                    onPromoteAdmin(otherForMode1)
                                     onToggleSharedAdmin(true)
                                     onDismiss()
                                 },
                                 modifier = Modifier.fillMaxWidth()
                             ) {
-                                Text("Add ${slot.label} as Admin & Enable Mode 1")
+                                Text("Add ${otherForMode1.label} as Admin & Enable Mode 1")
                             }
                         }
 
@@ -188,35 +246,51 @@ internal fun DriveSafetyWizardDialog(
                         }
                     }
 
-                    WizardStep.MODE2_STEP1_BACKUP -> {
-                        Text(
-                            "Is '${activeSlot?.label ?: "this account"}' your BACKUP (safety) account?",
-                            style = MaterialTheme.typography.titleSmall
-                        )
-                        Text(
-                            "• YES → Tap your MAIN account below to create the Mirror Vault owned by this Backup account.\n" +
-                                "• NO (you are on your MAIN account) → Switch to your Backup account first, or tap 'Next: I already created the Vault'.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-
-                        otherAccounts.forEach { slot ->
-                            Button(
-                                onClick = { onCreateVaultFor(slot) },
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Text("Create Vault Owned by Me (Grant ${slot.label} Post-Only)")
+                    WizardStep.MODE2_STEP1_CREATE_ON_BACKUP -> {
+                        if (!isCurrentlyBackup) {
+                            Text(
+                                "You are currently signed into MAIN (${mainSlot?.label}).\n\n" +
+                                    "To prevent creating the Vault inside the wrong account, switch to BACKUP (${backupSlot?.label}) first:",
+                                style = MaterialTheme.typography.bodyMedium
+                            )
+                            if (backupSlot != null) {
+                                Button(
+                                    onClick = {
+                                        onDismiss()
+                                        onSwitchAccount(backupSlot.id)
+                                    },
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Icon(Icons.Filled.SwapHoriz, null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.size(6.dp))
+                                    Text("Switch to Backup (${backupSlot.label})")
+                                }
                             }
-                            OutlinedButton(
-                                onClick = {
-                                    onDismiss()
-                                    onSwitchAccount(slot.id)
-                                },
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Icon(Icons.Filled.SwapHoriz, null, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.size(6.dp))
-                                Text("Switch to ${slot.label}")
+                        } else {
+                            Text(
+                                "Great — you are on BACKUP (${backupSlot?.label}).\n" +
+                                    "Tap below to create (or reuse) your Mirror Vault owned by this Backup account, and automatically give MAIN (${mainSlot?.label}) Post-only access:",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            if (mainSlot != null) {
+                                Button(
+                                    onClick = { onCreateVaultFor(mainSlot) },
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text("Create / Verify Mirror Vault for ${mainSlot.label}")
+                                }
+                                OutlinedButton(
+                                    onClick = {
+                                        onDismiss()
+                                        onSwitchAccount(mainSlot.id)
+                                    },
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Icon(Icons.Filled.SwapHoriz, null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.size(6.dp))
+                                    Text("Done · Switch to Main (${mainSlot.label})")
+                                }
                             }
                         }
 
@@ -228,86 +302,111 @@ internal fun DriveSafetyWizardDialog(
                             TextButton(onClick = { step = WizardStep.PICK_MODE }) {
                                 Text("← Back")
                             }
-                            TextButton(
-                                onClick = {
-                                    onRefreshChannels()
-                                    step = WizardStep.MODE2_STEP2_MAIN
+                            if (isCurrentlyMain) {
+                                TextButton(
+                                    onClick = {
+                                        onRefreshChannels()
+                                        step = WizardStep.MODE2_STEP2_LINK_ON_MAIN
+                                    }
+                                ) {
+                                    Text("Link Existing Vault →")
                                 }
-                            ) {
-                                Text("Next: Pick Vault →")
                             }
                         }
                     }
 
-                    WizardStep.MODE2_STEP2_MAIN -> {
-                        Text(
-                            "Make sure you are signed into your MAIN account, then tap the Mirror Vault created by your Backup account:",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-
-                        val currentTarget = activeChannel?.mirrorTargetChatId
-                        if (loadingChannels) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-                                Text(" Loading channels...", style = MaterialTheme.typography.bodyMedium)
-                            }
-                        } else if (writableChannels.isEmpty()) {
+                    WizardStep.MODE2_STEP2_LINK_ON_MAIN -> {
+                        if (!isCurrentlyMain) {
                             Text(
-                                "No other writable channels found on this account yet. Create the Vault on your Backup account first.",
+                                "Switch to MAIN (${mainSlot?.label}) to link your primary drive to the Mirror Vault:",
                                 style = MaterialTheme.typography.bodyMedium
                             )
-                        } else {
-                            writableChannels.forEach { candidate ->
-                                val selected = candidate.chatId == currentTarget
-                                Surface(
-                                    color = if (selected) MaterialTheme.colorScheme.primaryContainer
-                                    else MaterialTheme.colorScheme.surfaceContainerHigh,
-                                    shape = MaterialTheme.shapes.medium,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clickable {
-                                            onEnableMirror(candidate.chatId)
-                                            onDismiss()
-                                        }
+                            if (mainSlot != null) {
+                                Button(
+                                    onClick = {
+                                        onDismiss()
+                                        onSwitchAccount(mainSlot.id)
+                                    },
+                                    modifier = Modifier.fillMaxWidth()
                                 ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        modifier = Modifier.padding(12.dp)
+                                    Icon(Icons.Filled.SwapHoriz, null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.size(6.dp))
+                                    Text("Switch to Main (${mainSlot.label})")
+                                }
+                            }
+                        } else {
+                            Text(
+                                "Select the Backup Mirror Vault created by ${backupSlot?.label}:",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            val currentTarget = activeChannel?.mirrorTargetChatId
+                            if (loadingChannels) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                                    Text(" Loading channels...", style = MaterialTheme.typography.bodyMedium)
+                                }
+                            } else if (writableChannels.isEmpty()) {
+                                Text(
+                                    "No Mirror Vault found yet. Go back and create it while signed into ${backupSlot?.label}.",
+                                    style = MaterialTheme.typography.bodyMedium
+                                )
+                            } else {
+                                writableChannels.forEach { candidate ->
+                                    val selected = candidate.chatId == currentTarget
+                                    Surface(
+                                        color = when {
+                                            selected -> MaterialTheme.colorScheme.primaryContainer
+                                            candidate.isMirrorVault -> MaterialTheme.colorScheme.tertiaryContainer
+                                            else -> MaterialTheme.colorScheme.surfaceContainerHigh
+                                        },
+                                        shape = MaterialTheme.shapes.medium,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable {
+                                                onEnableMirror(candidate.chatId)
+                                                onDismiss()
+                                            }
                                     ) {
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Text(candidate.title, style = MaterialTheme.typography.bodyLarge)
-                                            Text(
-                                                "ID: ${candidate.chatId}",
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
-                                        }
-                                        if (selected) {
-                                            Icon(
-                                                Icons.Filled.CheckCircle,
-                                                contentDescription = "Active",
-                                                tint = MaterialTheme.colorScheme.primary
-                                            )
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            modifier = Modifier.padding(12.dp)
+                                        ) {
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(candidate.title, style = MaterialTheme.typography.bodyLarge)
+                                                Text(
+                                                    if (candidate.isMirrorVault) "Backup Mirror Vault · Recommended"
+                                                    else "Channel ID: ${candidate.chatId}",
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                            if (selected) {
+                                                Icon(
+                                                    Icons.Filled.CheckCircle,
+                                                    contentDescription = "Active",
+                                                    tint = MaterialTheme.colorScheme.primary
+                                                )
+                                            }
                                         }
                                     }
                                 }
                             }
-                        }
 
-                        if (currentTarget != null) {
-                            OutlinedButton(
-                                onClick = {
-                                    onDisableMirror()
-                                    onDismiss()
-                                },
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Text("Disable Mirror", color = MaterialTheme.colorScheme.error)
+                            if (currentTarget != null) {
+                                OutlinedButton(
+                                    onClick = {
+                                        onDisableMirror()
+                                        onDismiss()
+                                    },
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text("Disable Mirror", color = MaterialTheme.colorScheme.error)
+                                }
                             }
                         }
 
-                        TextButton(onClick = { step = WizardStep.MODE2_STEP1_BACKUP }) {
+                        TextButton(onClick = { step = WizardStep.MODE2_STEP1_CREATE_ON_BACKUP }) {
                             Text("← Back")
                         }
                     }
@@ -321,6 +420,34 @@ internal fun DriveSafetyWizardDialog(
             }
         }
     )
+}
+
+@Composable
+private fun RoleCard(label: String, account: AccountSlot?) {
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        shape = MaterialTheme.shapes.medium,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.padding(12.dp)) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.primary
+            )
+            Text(
+                text = account?.label ?: "Not selected",
+                style = MaterialTheme.typography.titleSmall
+            )
+            account?.phone?.takeIf { it.isNotBlank() }?.let {
+                Text(
+                    text = if (it.startsWith("+")) it else "+$it",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+    }
 }
 
 @Composable

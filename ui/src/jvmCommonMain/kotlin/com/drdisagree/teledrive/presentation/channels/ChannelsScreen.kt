@@ -241,7 +241,25 @@ fun ChannelsScreen(
                 contentPadding = padding.add(horizontal = 16.dp, top = 8.dp, bottom = 96.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                itemsIndexed(channels, key = { _, it -> it.chatId }) { index, channel ->
+                val normalDrives = channels.filter {
+                    !it.isMirrorVault && !it.sharedAdminEnabled && it.mirrorTargetChatId == null
+                }
+                val safetyDrives = channels.filter {
+                    it.isMirrorVault || it.sharedAdminEnabled || it.mirrorTargetChatId != null
+                }
+
+                if (safetyDrives.isNotEmpty() && normalDrives.isNotEmpty()) {
+                    item(key = "header_normal") {
+                        Text(
+                            text = "Your Drives",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+
+                itemsIndexed(normalDrives, key = { _, it -> it.chatId }) { index, channel ->
                     ChannelRow(
                         channel = channel,
                         onOpen = { viewModel.switchTo(channel.chatId) },
@@ -256,14 +274,56 @@ fun ChannelsScreen(
                         modifier = Modifier
                             .keyboardCollectionItem(keyboard, index)
                             .animateItem(
-                            fadeInSpec = tween(ROW_FADE_MS),
-                            fadeOutSpec = tween(ROW_FADE_MS),
-                            placementSpec = spring(
-                                stiffness = Spring.StiffnessMediumLow,
-                                visibilityThreshold = IntOffset.VisibilityThreshold
+                                fadeInSpec = tween(ROW_FADE_MS),
+                                fadeOutSpec = tween(ROW_FADE_MS),
+                                placementSpec = spring(
+                                    stiffness = Spring.StiffnessMediumLow,
+                                    visibilityThreshold = IntOffset.VisibilityThreshold
+                                )
+                            )
+                    )
+                }
+
+                if (safetyDrives.isNotEmpty()) {
+                    item(key = "header_safety") {
+                        Text(
+                            text = "Backup & Shared Drives",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.tertiary,
+                            modifier = Modifier.padding(
+                                start = 4.dp,
+                                end = 4.dp,
+                                top = if (normalDrives.isNotEmpty()) 12.dp else 4.dp,
+                                bottom = 4.dp
                             )
                         )
-                    )
+                    }
+
+                    itemsIndexed(safetyDrives, key = { _, it -> it.chatId }) { index, channel ->
+                        val flatIndex = normalDrives.size + index
+                        ChannelRow(
+                            channel = channel,
+                            onOpen = { viewModel.switchTo(channel.chatId) },
+                            onRename = { renameTarget = channel },
+                            onChangePicture = { pictureTarget = channel },
+                            onDelete = { deleteTarget = channel },
+                            onBackupPaused = { paused ->
+                                viewModel.setBackupPaused(channel.chatId, paused)
+                            },
+                            canDelete = channels.size > 1,
+                            actionsFocusable = keyboard.current == flatIndex,
+                            modifier = Modifier
+                                .keyboardCollectionItem(keyboard, flatIndex)
+                                .animateItem(
+                                    fadeInSpec = tween(ROW_FADE_MS),
+                                    fadeOutSpec = tween(ROW_FADE_MS),
+                                    placementSpec = spring(
+                                        stiffness = Spring.StiffnessMediumLow,
+                                        visibilityThreshold = IntOffset.VisibilityThreshold
+                                    )
+                                )
+                        )
+                    }
                 }
             }
 

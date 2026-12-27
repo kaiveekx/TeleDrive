@@ -24,6 +24,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -115,6 +116,37 @@ internal fun ChannelRow(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
+
+            val badgeText = when {
+                channel.isMirrorVault -> "Backup Mirror Vault (Owned by this account)"
+                channel.mirrorTargetChatId != null -> "Mirrors uploads → Backup Vault"
+                channel.sharedAdminEnabled -> "Shared Admin (2 Accounts)"
+                else -> null
+            }
+            if (badgeText != null) {
+                val badgeBg = when {
+                    channel.isMirrorVault -> MaterialTheme.colorScheme.tertiaryContainer
+                    channel.mirrorTargetChatId != null -> MaterialTheme.colorScheme.primaryContainer
+                    else -> MaterialTheme.colorScheme.secondaryContainer
+                }
+                val badgeFg = when {
+                    channel.isMirrorVault -> MaterialTheme.colorScheme.onTertiaryContainer
+                    channel.mirrorTargetChatId != null -> MaterialTheme.colorScheme.onPrimaryContainer
+                    else -> MaterialTheme.colorScheme.onSecondaryContainer
+                }
+                Surface(
+                    color = badgeBg,
+                    shape = MaterialTheme.shapes.small,
+                    modifier = Modifier.padding(top = 4.dp, bottom = 2.dp)
+                ) {
+                    Text(
+                        text = badgeText,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = badgeFg,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                    )
+                }
+            }
 
             Text(
                 text = channelSubtitle(

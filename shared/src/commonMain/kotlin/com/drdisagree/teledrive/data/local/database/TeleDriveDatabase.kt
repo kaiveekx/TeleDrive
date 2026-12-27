@@ -56,7 +56,7 @@ import com.drdisagree.teledrive.data.local.entity.TransferEntity
         MirrorOutboxEntity::class,
         MirrorMessageMapEntity::class
     ],
-    version = 33,
+    version = 34,
     exportSchema = true
 )
 @ConstructedBy(TeleDriveDatabaseConstructor::class)

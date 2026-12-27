@@ -64,6 +64,7 @@ class ChannelRepositoryImpl(
                         title = channel.title,
                         remoteFileCount = channel.documentCount,
                         encryptUploads = false,
+                        isMirrorVault = channel.isMirrorVault,
                         addedAt = now,
                         lastOpenedAt = 0
                     )
@@ -74,6 +75,9 @@ class ChannelRepositoryImpl(
                 }
                 if (known.remoteFileCount != channel.documentCount) {
                     channelDao.setRemoteFileCount(channel.chatId, channel.documentCount)
+                }
+                if (known.isMirrorVault != channel.isMirrorVault) {
+                    channelDao.setIsMirrorVault(channel.chatId, channel.isMirrorVault)
                 }
             }
 
@@ -386,7 +390,10 @@ class ChannelRepositoryImpl(
         isActive = chatId == activeId,
         isIndexed = lastOpenedAt > 0 || channelDao.fileCount(chatId) > 0,
         lastOpenedAt = lastOpenedAt,
-        lockedFiles = lockedFiles
+        lockedFiles = lockedFiles,
+        sharedAdminEnabled = sharedAdminEnabled,
+        mirrorTargetChatId = mirrorTargetChatId,
+        isMirrorVault = isMirrorVault
     )
 
     private fun String.toFolderSet(): Set<String> =
