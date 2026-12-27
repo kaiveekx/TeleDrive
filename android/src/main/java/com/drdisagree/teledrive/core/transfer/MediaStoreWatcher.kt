@@ -49,6 +49,14 @@ class MediaStoreWatcher(
         }.onFailure { SafeLog.w(TAG, "Could not watch MediaStore", it) }
     }
 
+    fun stop() {
+        pending?.cancel()
+        pending = null
+        runCatching {
+            context.contentResolver.unregisterContentObserver(observer)
+        }.onFailure { SafeLog.w(TAG, "Could not unregister MediaStore watcher", it) }
+    }
+
     private suspend fun scanIfEnabled() {
         val prefs = settingsRepository.preferences.first()
         if (!prefs.autoBackupEnabled || !prefs.instantBackupEnabled) return

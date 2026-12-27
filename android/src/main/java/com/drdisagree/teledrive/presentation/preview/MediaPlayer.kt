@@ -504,6 +504,7 @@ fun MediaPlayer(
         }
 
         if (!inPipMode) {
+            var speedBeforeBoost by remember { mutableFloatStateOf(1f) }
             PlayerGestureArea(
                 onTap = {
                     if (locked) {
@@ -525,6 +526,15 @@ fun MediaPlayer(
                 dragEnabled = !locked && !audioOnly,
                 chromeVisible = controlsVisible,
                 seekStepSeconds = doubleTapSeekSeconds,
+                onFastSpeedChanged = { active ->
+                    val current = player ?: return@PlayerGestureArea
+                    if (active) {
+                        speedBeforeBoost = current.playbackParameters.speed
+                        current.setPlaybackSpeed(2f)
+                    } else {
+                        current.setPlaybackSpeed(speedBeforeBoost.coerceAtLeast(0.25f))
+                    }
+                },
                 modifier = Modifier.matchParentSize()
             )
         }

@@ -22,47 +22,32 @@ import com.drdisagree.teledrive.domain.repository.TransferRepository
 import com.drdisagree.teledrive.domain.repository.TrashRepository
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
-import org.koin.android.ext.android.inject
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import org.koin.android.ext.koin.androidContext
 import org.koin.androidx.workmanager.koin.workManagerFactory
+import org.koin.core.context.GlobalContext
 import org.koin.core.context.startKoin
+import org.koin.core.context.stopKoin
 
 class TeleDriveApplication : Application(), SingletonImageLoader.Factory {
 
-    private val imageLoader: ImageLoader by inject()
-
-    private val appNotifications: AppNotifications by inject()
-
-    private val maintenanceScheduler: MaintenanceScheduler by inject()
-
-    private val settingsRepository: SettingsRepository by inject()
-
-    private val transferRepository: TransferRepository by inject()
-
-    private val fileRepository: FileRepository by inject()
-
-    private val folderOwnershipRepair: FolderOwnershipRepair by inject()
-
-    private val trashRepository: TrashRepository by inject()
-
-    private val mediaStoreWatcher: MediaStoreWatcher by inject()
-
-    private val publishScheduler: PublishScheduler by inject()
-
-    private val mirrorCoordinator: MirrorCoordinator by inject()
-
-    private val proxyFailover: ProxyFailover by inject()
-
-    private val debugLogController: DebugLogController by inject()
-
-    private val telegramClient: TelegramClient by inject()
-
     private val applicationScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private var sessionJob: Job? = null
+    private val reloadMutex = Mutex()
 
-    override fun newImageLoader(context: PlatformContext): ImageLoader = imageLoader
+    private val _sessionEpoch = MutableStateFlow(0)
+    val sessionEpoch: StateFlow<Int> = _sessionEpoch.asStateFlow()
+
+    override fun newImageLoader(context: PlatformContext): ImageLoader =
+        GlobalContext.get().get()
 
     override fun onCreate() {
         super.onCreate()
@@ -74,19 +59,40 @@ class TeleDriveApplication : Application(), SingletonImageLoader.Factory {
             modules(appModules)
         }
 
-        appNotifications.createChannels()
-        mediaStoreWatcher.start()
-        proxyFailover.start(applicationScope)
-
         ForegroundReconnector(
             scope = applicationScope,
-            connectionState = { telegramClient.connectionState.value },
-            reconnect = telegramClient::reconnect
+            connectionState = { GlobalContext.get().get<TelegramClient>().connectionState.value },
+            reconnect = { GlobalContext.get().get<TelegramClient>().reconnect() }
         ).register(this)
 
-        debugLogController.start(applicationScope, alwaysVerbose = BuildConfig.DEBUG)
+        startSession()
+    }
 
-        applicationScope.launch {
+    private fun startSession() {
+        val koin = GlobalContext.get()
+        val appNotifications = koin.get<AppNotifications>()
+        val mediaStoreWatcher = koin.get<MediaStoreWatcher>()
+        val proxyFailover = koin.get<ProxyFailover>()
+        val debugLogController = koin.get<DebugLogController>()
+        val transferRepository = koin.get<TransferRepository>()
+        val fileRepository = koin.get<FileRepository>()
+        val folderOwnershipRepair = koin.get<FolderOwnershipRepair>()
+        val publishScheduler = koin.get<PublishScheduler>()
+        val mirrorCoordinator = koin.get<MirrorCoordinator>()
+        val trashRepository = koin.get<TrashRepository>()
+        val settingsRepository = koin.get<SettingsRepository>()
+        val maintenanceScheduler = koin.get<MaintenanceScheduler>()
+
+        sessionJob?.cancel()
+        val scope = CoroutineScope(SupervisorJob(applicationScope.coroutineContext[Job]) + Dispatchers.Default)
+        sessionJob = scope.coroutineContext[Job]
+
+        appNotifications.createChannels()
+        mediaStoreWatcher.start()
+        proxyFailover.start(scope)
+        debugLogController.start(scope, alwaysVerbose = BuildConfig.DEBUG)
+
+        scope.launch {
             transferRepository.recoverOrphanedTransfers()
             fileRepository.sweepImportOrphans()
             folderOwnershipRepair.runOnce()
@@ -104,6 +110,21 @@ class TeleDriveApplication : Application(), SingletonImageLoader.Factory {
                 instantBackup = prefs.instantBackupEnabled,
                 updateChecks = prefs.updateCheckEnabled
             )
+        }
+    }
+
+    suspend fun reloadAccountSession() {
+        reloadMutex.withLock {
+            sessionJob?.cancel()
+            sessionJob = null
+            stopKoin()
+            startKoin {
+                androidContext(this@TeleDriveApplication)
+                workManagerFactory()
+                modules(appModules)
+            }
+            startSession()
+            _sessionEpoch.value = _sessionEpoch.value + 1
         }
     }
 }

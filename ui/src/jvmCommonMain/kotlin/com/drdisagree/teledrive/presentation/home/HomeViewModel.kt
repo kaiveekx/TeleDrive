@@ -37,6 +37,9 @@ import com.drdisagree.teledrive.resources.home_queued_files
 import com.drdisagree.teledrive.resources.home_removed_files
 import com.drdisagree.teledrive.resources.home_unavailable_files
 import com.drdisagree.teledrive.resources.home_switched_drive
+import com.drdisagree.teledrive.core.account.AccountSlot
+import com.drdisagree.teledrive.core.account.AccountSwitcher
+import com.drdisagree.teledrive.core.account.NoopAccountSwitcher
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -74,8 +77,21 @@ class HomeViewModel(
     private val channelRepository: ChannelRepository,
     private val powerMonitor: PowerMonitor,
     private val folderDao: FolderDao,
-    private val publishScheduler: PublishScheduler
+    private val publishScheduler: PublishScheduler,
+    private val accountSwitcher: AccountSwitcher = NoopAccountSwitcher
 ) : ViewModel() {
+
+    val multiAccountSupported: Boolean get() = accountSwitcher.isSupported
+    val savedAccounts: StateFlow<List<AccountSlot>> = accountSwitcher.accounts
+    val activeAccountId: StateFlow<String> = accountSwitcher.activeAccountId
+
+    fun switchAccount(accountId: String) {
+        viewModelScope.launch {
+            accountSwitcher.switchTo(accountId).onFailure { error ->
+                _messages.emit(UiText.Plain(error.message ?: "Unable to switch account"))
+            }
+        }
+    }
 
     private val missingPermissions = MutableStateFlow(permissionChecker.missingCritical())
     private val _scanning = MutableStateFlow(false)

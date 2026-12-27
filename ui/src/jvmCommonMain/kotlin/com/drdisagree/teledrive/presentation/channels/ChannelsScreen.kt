@@ -36,6 +36,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -234,7 +235,13 @@ fun ChannelsScreen(
             TopAppBar(
                 colors = liftedTopAppBarColors(lifted),
                 title = {
-                    GlassToolbarTitle { Text(stringResource(Res.string.common_storage_channels)) }
+                    GlassToolbarTitle {
+                        Text(
+                            text = stringResource(Res.string.common_storage_channels),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 },
                 navigationIcon = {
                     GlassToolbarItem {
@@ -384,7 +391,7 @@ fun ChannelsScreen(
                             onBackupPaused = { paused ->
                                 viewModel.setBackupPaused(channel.chatId, paused)
                             },
-                            canDelete = channels.size > 1,
+                            canDelete = channels.size > 1 && !channel.isMirrorVault,
                             actionsFocusable = keyboard.current == flatIndex,
                             modifier = Modifier
                                 .keyboardCollectionItem(keyboard, flatIndex)

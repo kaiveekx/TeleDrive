@@ -8,6 +8,8 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -62,6 +64,7 @@ fun PlayerGestureArea(
     dragEnabled: Boolean,
     chromeVisible: Boolean,
     seekStepSeconds: Int = SEEK_STEP_SECONDS,
+    onFastSpeedChanged: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -70,6 +73,7 @@ fun PlayerGestureArea(
     val seekCallback by rememberUpdatedState(onDoubleTapSeek)
     val seekAllowed by rememberUpdatedState(seekEnabled)
     val adjustStart by rememberUpdatedState(onAdjustStart)
+    val fastSpeedCallback by rememberUpdatedState(onFastSpeedChanged)
 
     val audioManager = remember(context) { context.getSystemService(AudioManager::class.java) }
     val maxVolume = remember(audioManager) {
@@ -88,6 +92,7 @@ fun PlayerGestureArea(
     var adjustment by remember { mutableStateOf<AdjustmentLevel?>(null) }
     var seekFeedback by remember { mutableStateOf<SeekFeedback?>(null) }
     var seekFeedbackTick by remember { mutableIntStateOf(0) }
+    var fastForward2x by remember { mutableStateOf(false) }
 
     LaunchedEffect(chromeVisible) {
         if (chromeVisible) adjustment = null
@@ -143,6 +148,44 @@ fun PlayerGestureArea(
                         }
                     )
                 }
+                .pointerInput(seekEnabled) {
+                    if (!seekEnabled) return@pointerInput
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        val startPos = down.position
+                        val slop = viewConfiguration.touchSlop
+                        var cancelledBeforeLongPress = false
+                        val pressedAfterDelay = withTimeoutOrNull(450L) {
+                            while (true) {
+                                val event = awaitPointerEvent()
+                                val active = event.changes.firstOrNull { it.id == down.id }
+                                if (active == null || !active.pressed) {
+                                    cancelledBeforeLongPress = true
+                                    break
+                                }
+                                if ((active.position - startPos).getDistance() > slop) {
+                                    cancelledBeforeLongPress = true
+                                    break
+                                }
+                            }
+                            false
+                        } ?: !cancelledBeforeLongPress
+
+                        if (pressedAfterDelay) {
+                            fastForward2x = true
+                            fastSpeedCallback(true)
+                            try {
+                                do {
+                                    val event = awaitPointerEvent()
+                                    event.changes.forEach { it.consume() }
+                                } while (event.changes.any { it.pressed })
+                            } finally {
+                                fastForward2x = false
+                                fastSpeedCallback(false)
+                            }
+                        }
+                    }
+                }
                 .pointerInput(dragEnabled, maxVolume) {
                     if (!dragEnabled) return@pointerInput
 
@@ -194,6 +237,36 @@ fun PlayerGestureArea(
                 .padding(horizontal = 32.dp)
         ) {
             seekFeedback?.let { SeekHud(it) }
+        }
+
+        AnimatedVisibility(
+            visible = fastForward2x,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .padding(top = 64.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier
+                    .clip(RoundedCornerShape(24.dp))
+                    .background(Color.Black.copy(alpha = 0.68f))
+                    .padding(horizontal = 16.dp, vertical = 8.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.FastForward,
+                    contentDescription = null,
+                    tint = Color.White,
+                    modifier = Modifier.size(18.dp)
+                )
+                Text(
+                    text = "2x",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = Color.White
+                )
+            }
         }
     }
 }

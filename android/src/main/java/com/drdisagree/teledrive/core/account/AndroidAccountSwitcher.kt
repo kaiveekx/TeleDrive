@@ -4,9 +4,11 @@ import android.content.Context
 import android.content.Intent
 import android.os.Process
 import androidx.work.WorkManager
+import com.drdisagree.teledrive.TeleDriveApplication
 import com.drdisagree.teledrive.core.common.SafeLog
 import com.drdisagree.teledrive.core.telegram.TelegramClient
 import com.drdisagree.teledrive.core.telegram.TelegramUser
+import com.drdisagree.teledrive.core.transfer.MediaStoreWatcher
 import com.drdisagree.teledrive.data.local.dao.MirrorDao
 import com.drdisagree.teledrive.data.local.database.TeleDriveDatabase
 import com.drdisagree.teledrive.domain.repository.TransferRepository
@@ -18,6 +20,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
+import org.koin.core.context.GlobalContext
 import java.io.File
 import java.util.UUID
 
@@ -94,7 +97,7 @@ class AndroidAccountSwitcher(
                 }
             )
             AndroidAccountRegistry.write(context, updated)
-            restartProcess()
+            reloadOrRestart()
         }
 
         return Result.success(Unit)
@@ -121,7 +124,7 @@ class AndroidAccountSwitcher(
                 )
             )
             AndroidAccountRegistry.write(context, updated)
-            restartProcess()
+            reloadOrRestart()
         }
 
         return Result.success(Unit)
@@ -148,7 +151,7 @@ class AndroidAccountSwitcher(
                 accounts = remaining
             )
             AndroidAccountRegistry.write(context, updated)
-            restartProcess()
+            reloadOrRestart()
         }
 
         return Result.success(Unit)
@@ -186,10 +189,21 @@ class AndroidAccountSwitcher(
     private suspend fun teardownBeforeRestart() {
         runCatching { WorkManager.getInstance(context).cancelAllWork().result.get() }
             .onFailure { SafeLog.w(TAG, "Failed to cancel WorkManager jobs", it) }
+        runCatching { GlobalContext.get().get<MediaStoreWatcher>().stop() }
+            .onFailure { SafeLog.w(TAG, "Failed to stop MediaStoreWatcher", it) }
         runCatching { telegramClient.shutdown() }
             .onFailure { SafeLog.w(TAG, "Failed to close TDLib cleanly", it) }
         runCatching { database.close() }
             .onFailure { SafeLog.w(TAG, "Failed to close Room database cleanly", it) }
+    }
+
+    private suspend fun reloadOrRestart() {
+        val app = context.applicationContext as? TeleDriveApplication
+        if (app != null) {
+            app.reloadAccountSession()
+        } else {
+            restartProcess()
+        }
     }
 
     private fun deleteSlotData(slotId: String) {

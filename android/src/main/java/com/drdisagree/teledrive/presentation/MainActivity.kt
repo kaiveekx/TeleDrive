@@ -12,14 +12,23 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.toArgb
 import androidx.core.content.IntentCompat
 import androidx.core.graphics.drawable.toDrawable
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.ViewModelStore
+import androidx.lifecycle.ViewModelStoreOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
+import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
+import com.drdisagree.teledrive.TeleDriveApplication
 import com.drdisagree.teledrive.core.common.AppNotifications
 import com.drdisagree.teledrive.core.common.NotificationTarget
 import com.drdisagree.teledrive.core.files.PendingShare
@@ -29,18 +38,21 @@ import com.drdisagree.teledrive.presentation.platform.LauncherIconSwitcher
 import com.drdisagree.teledrive.presentation.platform.ProvidePlatformActions
 import com.drdisagree.teledrive.presentation.platform.ProvideTvFocus
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import org.koin.android.ext.android.inject
+import org.koin.core.context.GlobalContext
 
 /** BiometricPrompt requires a FragmentActivity. */
 class MainActivity : FragmentActivity() {
 
-    private val settingsRepository: SettingsRepository by inject()
-    private val pipController: PipController by inject()
+    private val settingsRepository: SettingsRepository get() = GlobalContext.get().get()
+    private val pipController: PipController get() = GlobalContext.get().get()
+    private val sessionEpoch get() = (application as TeleDriveApplication).sessionEpoch
 
     /**
      * The launch theme can only name a static color, so the window is repainted with the theme's
@@ -56,10 +68,12 @@ class MainActivity : FragmentActivity() {
         window.setBackgroundDrawable(scheme.background.toArgb().toDrawable())
     }
 
+    @OptIn(ExperimentalCoroutinesApi::class)
     private fun observeScreenshotProtection() {
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
-                settingsRepository.preferences
+                sessionEpoch
+                    .flatMapLatest { settingsRepository.preferences }
                     .map { it.appLockEnabled || it.blockScreenCapture }
                     .distinctUntilChanged()
                     .collect { locked ->
@@ -78,9 +92,11 @@ class MainActivity : FragmentActivity() {
         }
     }
 
+    @OptIn(ExperimentalCoroutinesApi::class)
     private fun observeLauncherIcon() {
         lifecycleScope.launch {
-            settingsRepository.preferences
+            sessionEpoch
+                .flatMapLatest { settingsRepository.preferences }
                 .map { it.launcherIcon }
                 .distinctUntilChanged()
                 .collect { icon ->
@@ -104,7 +120,7 @@ class MainActivity : FragmentActivity() {
         pipController.onModeChanged(isInPictureInPictureMode)
     }
 
-    private val pendingShare: PendingShare by inject()
+    private val pendingShare: PendingShare get() = GlobalContext.get().get()
 
     private val notificationTarget = MutableStateFlow<NotificationTarget?>(null)
 
@@ -187,13 +203,26 @@ class MainActivity : FragmentActivity() {
         handleIntent(intent)
 
         setContent {
-            ProvideTvFocus {
-                ProvidePlatformActions {
-                    TeleDriveApp(
-                        pendingShare = pendingShare,
-                        notificationTarget = notificationTarget.collectAsStateWithLifecycle().value,
-                        onTargetHandled = ::clearNotificationTarget
-                    )
+            val epoch by sessionEpoch.collectAsStateWithLifecycle()
+            key(epoch) {
+                val sessionStoreOwner = remember(epoch) {
+                    object : ViewModelStoreOwner {
+                        override val viewModelStore: ViewModelStore = ViewModelStore()
+                    }
+                }
+                DisposableEffect(sessionStoreOwner) {
+                    onDispose { sessionStoreOwner.viewModelStore.clear() }
+                }
+                CompositionLocalProvider(LocalViewModelStoreOwner provides sessionStoreOwner) {
+                    ProvideTvFocus {
+                        ProvidePlatformActions {
+                            TeleDriveApp(
+                                pendingShare = pendingShare,
+                                notificationTarget = notificationTarget.collectAsStateWithLifecycle().value,
+                                onTargetHandled = ::clearNotificationTarget
+                            )
+                        }
+                    }
                 }
             }
         }

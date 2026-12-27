@@ -25,7 +25,9 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.SwitchAccount
 import androidx.compose.material.icons.outlined.FolderOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -36,6 +38,7 @@ import androidx.compose.material3.LargeFlexibleTopAppBar
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -71,6 +74,7 @@ import com.drdisagree.teledrive.presentation.components.HorizontalScrollbar
 import com.drdisagree.teledrive.presentation.components.IconTooltip
 import com.drdisagree.teledrive.presentation.components.PermissionWarningCard
 import com.drdisagree.teledrive.presentation.components.VerticalScrollbar
+import com.drdisagree.teledrive.presentation.components.glass.GlassAlertDialog
 import com.drdisagree.teledrive.presentation.components.glass.GlassScaffold
 import com.drdisagree.teledrive.presentation.components.glass.GlassToolbarItem
 import com.drdisagree.teledrive.presentation.components.glassAwareTopAppBarColors
@@ -133,6 +137,62 @@ fun HomeScreen(
     val lifecycleOwner = LocalLifecycleOwner.current
     val permissionRequester = LocalPermissionRequester.current
     val capabilities = LocalPlatformCapabilities.current
+    val savedAccounts by viewModel.savedAccounts.collectAsStateWithLifecycle()
+    val activeAccountId by viewModel.activeAccountId.collectAsStateWithLifecycle()
+    var showAccountSwitcher by remember { mutableStateOf(false) }
+
+    if (showAccountSwitcher) {
+        GlassAlertDialog(
+            onDismissRequest = { showAccountSwitcher = false },
+            title = { Text("Switch account") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    savedAccounts.forEach { slot ->
+                        val isActive = slot.id == activeAccountId
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable(enabled = !isActive) {
+                                    showAccountSwitcher = false
+                                    viewModel.switchAccount(slot.id)
+                                }
+                                .padding(horizontal = 8.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = slot.label,
+                                    style = MaterialTheme.typography.bodyLarge
+                                )
+                                val detail = slot.username?.takeIf { it.isNotBlank() }?.let { "@$it" }
+                                    ?: slot.phone?.takeIf { it.isNotBlank() }
+                                if (!detail.isNullOrBlank() && detail != slot.label) {
+                                    Text(
+                                        text = detail,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                            if (isActive) {
+                                Icon(
+                                    Icons.Filled.Check,
+                                    contentDescription = "Active account",
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showAccountSwitcher = false }) {
+                    Text("Close")
+                }
+            }
+        )
+    }
 
     val lockedFiles by viewModel.lockedFilesPrompt.collectAsStateWithLifecycle()
     if (lockedFiles > 0) {
@@ -214,6 +274,21 @@ fun HomeScreen(
                                     Icon(
                                         Icons.Filled.Lock,
                                         contentDescription = stringResource(Res.string.home_lock_app)
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    if (viewModel.multiAccountSupported && savedAccounts.size > 1) {
+                        val activeLabel = savedAccounts.firstOrNull { it.id == activeAccountId }?.label
+                            ?: "Switch account"
+                        GlassToolbarItem {
+                            IconTooltip(label = activeLabel) {
+                                IconButton(onClick = { showAccountSwitcher = true }) {
+                                    Icon(
+                                        Icons.Filled.SwitchAccount,
+                                        contentDescription = "Switch account"
                                     )
                                 }
                             }
