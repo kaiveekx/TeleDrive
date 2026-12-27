@@ -259,12 +259,24 @@ class ChannelRepositoryImpl(
     }
 
     private suspend fun deleteConfirmed(chatId: Long): AppResult<Unit> = runTelegram {
+        val perms = telegramClient.inspectChannelPermissions(chatId)
+        if (perms != null && !perms.isCreator) {
+            return@runTelegram AppResult.Failure(
+                AppError.UnsupportedOperation("Only the channel owner can delete this channel")
+            )
+        }
+
         try {
             telegramClient.deleteStorageChannel(chatId)
         } catch (e: TelegramException) {
             if (telegramClient.chatExists(chatId) != false) throw e
             SafeLog.w(TAG, "Drive channel was already gone, removing it here")
         }
+
+        // Unlink any drive that mirrored into the deleted channel.
+        channelDao.all()
+            .filter { it.mirrorTargetChatId == chatId }
+            .forEach { channelDao.setMirrorConfig(it.chatId, null, null, null) }
 
         forget(chatId)
         AppResult.Success(Unit)
@@ -393,6 +405,7 @@ class ChannelRepositoryImpl(
         lockedFiles = lockedFiles,
         sharedAdminEnabled = sharedAdminEnabled,
         mirrorTargetChatId = mirrorTargetChatId,
+        mirrorStatus = mirrorStatus,
         isMirrorVault = isMirrorVault
     )
 

@@ -21,12 +21,28 @@ import org.jetbrains.compose.resources.stringResource
 fun EncryptedFilesDialog(
     count: Int,
     onOpenSettings: () -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    isMirrorVault: Boolean = false
 ) {
     GlassAlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(stringResource(Res.string.home_encrypted_title)) },
-        text = { FocusRingHost { Text(pluralStringResource(Res.plurals.home_encrypted_message, count, count)) } },
+        title = {
+            Text(
+                if (isMirrorVault) "Unlock Backup Mirror Vault"
+                else stringResource(Res.string.home_encrypted_title)
+            )
+        },
+        text = {
+            FocusRingHost {
+                Text(
+                    if (isMirrorVault) {
+                        "$count encrypted item(s) in this mirror vault. Enter your vault passphrase in Security settings to decrypt and view them."
+                    } else {
+                        pluralStringResource(Res.plurals.home_encrypted_message, count, count)
+                    }
+                )
+            }
+        },
         confirmButton = {
             FocusRingHost {
                 Button(onClick = onOpenSettings, shapes = ButtonDefaults.shapes()) {

@@ -7,6 +7,7 @@ import com.drdisagree.teledrive.core.account.AccountSwitcher
 import com.drdisagree.teledrive.core.account.NoopAccountSwitcher
 import com.drdisagree.teledrive.core.common.AppError
 import com.drdisagree.teledrive.core.mirror.MirrorCoordinator
+import com.drdisagree.teledrive.core.mirror.MirrorProgress
 import com.drdisagree.teledrive.core.telegram.ChannelPermissions
 import com.drdisagree.teledrive.core.telegram.StorageChannel
 import com.drdisagree.teledrive.core.telegram.TelegramClient
@@ -114,6 +115,9 @@ class SettingsViewModel(
 
     private val _loadingWritableChannels = MutableStateFlow(false)
     val loadingWritableChannels: StateFlow<Boolean> = _loadingWritableChannels.asStateFlow()
+
+    val mirrorProgress: StateFlow<MirrorProgress> =
+        mirrorCoordinator?.progress ?: MutableStateFlow(MirrorProgress())
 
     val activeChannelEntity: StateFlow<StorageChannelEntity?> = combine(
         settingsRepository.preferences.map { it.storageChatId }.distinctUntilChanged(),
@@ -269,6 +273,24 @@ class SettingsViewModel(
             val chatId = settingsRepository.preferences.first().storageChatId ?: return@launch
             mirrorCoordinator?.disableMirror(chatId)
             _messages.tryEmit(UiText.Plain("Mode 2 (Multi-Sync Mirror) disabled"))
+        }
+    }
+
+    fun verifyAndBackfillMirror() {
+        viewModelScope.launch {
+            val chatId = settingsRepository.preferences.first().storageChatId ?: return@launch
+            mirrorCoordinator?.verifyAndBackfill(chatId)
+                ?.onSuccess { added ->
+                    _messages.tryEmit(
+                        UiText.Plain(
+                            if (added > 0) "Mirror verified ($added files queued)"
+                            else "Mirror verified · all files up to date"
+                        )
+                    )
+                }
+                ?.onFailure { error ->
+                    _messages.tryEmit(UiText.Plain(error.message ?: "Mirror verification failed"))
+                }
         }
     }
 

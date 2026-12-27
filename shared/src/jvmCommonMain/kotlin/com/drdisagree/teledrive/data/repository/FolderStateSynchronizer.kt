@@ -49,6 +49,13 @@ class FolderStateSynchronizer(
     var indexMessageId: Long? = null
         private set
 
+    @Volatile
+    private var mirrorListener: (suspend (Long) -> Unit)? = null
+
+    fun setMirrorListener(listener: suspend (Long) -> Unit) {
+        mirrorListener = listener
+    }
+
     /**
      * A document unreadable without the content key is replaced, since waiting for that key would
      * block every folder change.
@@ -118,6 +125,31 @@ class FolderStateSynchronizer(
         tombstoneDao.deleteOlderThan(deletionCutoff())
         captionOverrideDao.deleteRemovalsOlderThan(chatId, deletionCutoff())
         indexMessageId = state.indexMessageId
+        mirrorListener?.invoke(chatId)
+    }
+
+    suspend fun buildMirrorPayload(
+        sourceChatId: Long,
+        messageMap: Map<Long, Long>
+    ): ByteArray? {
+        val localOverrides = captionOverrideDao.inChat(sourceChatId)
+            .mapNotNull { entry ->
+                val targetMsgId = messageMap[entry.messageId] ?: return@mapNotNull null
+                RemoteCaptionOverride(targetMsgId, entry.caption, entry.clock)
+            }
+            .filter { it.caption.isNotEmpty() || it.clock >= deletionCutoff() }
+
+        val state = merged(sourceChatId, null).copy(
+            indexMessageId = null,
+            captionOverrides = localOverrides,
+            extra = emptyMap()
+        )
+        val payload = FolderStateCodec.encode(state).toByteArray(Charsets.UTF_8)
+        return if (driveKeys.shouldEncrypt(sourceChatId)) {
+            seal(payload, sourceChatId)
+        } else {
+            payload
+        }
     }
 
     /**

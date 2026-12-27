@@ -142,7 +142,8 @@ fun HomeScreen(
                 viewModel.dismissLockedFilesPrompt()
                 onOpenSecuritySettings()
             },
-            onDismiss = viewModel::dismissLockedFilesPrompt
+            onDismiss = viewModel::dismissLockedFilesPrompt,
+            isMirrorVault = state.activeChannel?.isMirrorVault == true
         )
     }
 

@@ -111,6 +111,7 @@ fun MediaPlayer(
     controlsVisible: Boolean = true,
     controlsHeld: Boolean = false,
     allowBackgroundPlayback: Boolean = false,
+    doubleTapSeekSeconds: Int = 10,
     preferredAudioLanguage: String = "",
     preferredSubtitleLanguage: String = "",
     onPreferredAudioLanguage: (String) -> Unit = {},
@@ -513,7 +514,8 @@ fun MediaPlayer(
                 },
                 onDoubleTapSeek = { forward ->
                     val current = player ?: return@PlayerGestureArea
-                    val delta = if (forward) 10_000L else -10_000L
+                    val stepMs = doubleTapSeekSeconds.coerceAtLeast(1) * 1000L
+                    val delta = if (forward) stepMs else -stepMs
                     val duration = current.duration.takeIf { it > 0L } ?: Long.MAX_VALUE
                     current.seekTo((current.currentPosition + delta).coerceIn(0L, duration))
                     interactionTick++
@@ -522,6 +524,7 @@ fun MediaPlayer(
                 seekEnabled = !locked,
                 dragEnabled = !locked && !audioOnly,
                 chromeVisible = controlsVisible,
+                seekStepSeconds = doubleTapSeekSeconds,
                 modifier = Modifier.matchParentSize()
             )
         }

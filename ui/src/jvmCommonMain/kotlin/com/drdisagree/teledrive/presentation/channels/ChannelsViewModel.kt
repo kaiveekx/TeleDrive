@@ -2,6 +2,9 @@ package com.drdisagree.teledrive.presentation.channels
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.drdisagree.teledrive.core.account.AccountSlot
+import com.drdisagree.teledrive.core.account.AccountSwitcher
+import com.drdisagree.teledrive.core.account.NoopAccountSwitcher
 import com.drdisagree.teledrive.core.common.AppResult
 import com.drdisagree.teledrive.domain.model.DriveChannel
 import com.drdisagree.teledrive.domain.repository.BackupRepository
@@ -29,17 +32,30 @@ import kotlinx.coroutines.launch
 
 class ChannelsViewModel(
     private val channelRepository: ChannelRepository,
-    private val backupRepository: BackupRepository
+    private val backupRepository: BackupRepository,
+    private val accountSwitcher: AccountSwitcher = NoopAccountSwitcher
 ) : ViewModel() {
 
     val channels: StateFlow<List<DriveChannel>> = channelRepository.observeChannels()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    val multiAccountSupported: Boolean get() = accountSwitcher.isSupported
+    val savedAccounts: StateFlow<List<AccountSlot>> = accountSwitcher.accounts
+    val activeAccountId: StateFlow<String> = accountSwitcher.activeAccountId
 
     private val _working = MutableStateFlow<UiText?>(null)
     val working: StateFlow<UiText?> = _working.asStateFlow()
 
     private val _messages = MutableSharedFlow<UiText>(extraBufferCapacity = 4)
     val messages = _messages.asSharedFlow()
+
+    fun switchAccount(accountId: String) {
+        viewModelScope.launch {
+            accountSwitcher.switchTo(accountId).onFailure { error ->
+                _messages.emit(UiText.Plain(error.message ?: "Unable to switch account"))
+            }
+        }
+    }
 
     init {
         refresh()

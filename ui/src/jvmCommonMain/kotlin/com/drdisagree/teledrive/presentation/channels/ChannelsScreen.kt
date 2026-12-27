@@ -4,16 +4,21 @@ import com.drdisagree.teledrive.presentation.components.glass.GlassSnackbarHost
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.SwitchAccount
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.ExtendedFloatingActionButton
@@ -21,6 +26,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
@@ -43,6 +49,7 @@ import com.drdisagree.teledrive.presentation.components.CollectionShortcuts
 import com.drdisagree.teledrive.presentation.components.EmptyState
 import com.drdisagree.teledrive.presentation.components.IconTooltip
 import com.drdisagree.teledrive.presentation.components.VerticalScrollbar
+import com.drdisagree.teledrive.presentation.components.glass.GlassAlertDialog
 import com.drdisagree.teledrive.presentation.components.glass.GlassScaffold
 import com.drdisagree.teledrive.presentation.components.glass.GlassToolbarItem
 import com.drdisagree.teledrive.presentation.components.glass.GlassToolbarTitle
@@ -85,9 +92,12 @@ fun ChannelsScreen(
 ) {
     val channels by viewModel.channels.collectAsStateWithLifecycle()
     val working by viewModel.working.collectAsStateWithLifecycle()
+    val savedAccounts by viewModel.savedAccounts.collectAsStateWithLifecycle()
+    val activeAccountId by viewModel.activeAccountId.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
 
     var showCreate by remember { mutableStateOf(false) }
+    var showAccountSwitcher by remember { mutableStateOf(false) }
     var renameTarget by remember { mutableStateOf<DriveChannel?>(null) }
     var deleteTarget by remember { mutableStateOf<DriveChannel?>(null) }
     var pictureTarget by remember { mutableStateOf<DriveChannel?>(null) }
@@ -96,6 +106,59 @@ fun ChannelsScreen(
     CollectSnackbarMessages(viewModel.messages, snackbarHostState)
 
     working?.let { BlockingProgressDialog(message = it.resolve()) }
+
+    if (showAccountSwitcher) {
+        GlassAlertDialog(
+            onDismissRequest = { showAccountSwitcher = false },
+            title = { Text("Switch account") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    savedAccounts.forEach { slot ->
+                        val isActive = slot.id == activeAccountId
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable(enabled = !isActive) {
+                                    showAccountSwitcher = false
+                                    viewModel.switchAccount(slot.id)
+                                }
+                                .padding(horizontal = 8.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = slot.label,
+                                    style = MaterialTheme.typography.bodyLarge
+                                )
+                                val detail = slot.username?.takeIf { it.isNotBlank() }?.let { "@$it" }
+                                    ?: slot.phone?.takeIf { it.isNotBlank() }
+                                if (!detail.isNullOrBlank() && detail != slot.label) {
+                                    Text(
+                                        text = detail,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                            if (isActive) {
+                                Icon(
+                                    Icons.Filled.Check,
+                                    contentDescription = "Active account",
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showAccountSwitcher = false }) {
+                    Text("Close")
+                }
+            }
+        )
+    }
 
     if (showCreate) {
         ChannelNameDialog(
@@ -188,6 +251,16 @@ fun ChannelsScreen(
                 actions = {
                     GlassToolbarItem {
                         Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (viewModel.multiAccountSupported && savedAccounts.size > 1) {
+                                IconTooltip(label = "Switch account") {
+                                    IconButton(onClick = { showAccountSwitcher = true }) {
+                                        Icon(
+                                            Icons.Filled.SwitchAccount,
+                                            contentDescription = "Switch account"
+                                        )
+                                    }
+                                }
+                            }
                             IconTooltip(label = stringResource(Res.string.channels_look_drives)) {
                                 IconButton(onClick = viewModel::refresh) {
                                     Icon(

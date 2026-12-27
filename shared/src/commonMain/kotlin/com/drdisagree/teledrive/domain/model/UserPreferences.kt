@@ -61,6 +61,7 @@ data class UserPreferences(
     val backgroundPlayback: Boolean = false,
     val resumePlayback: Boolean = true,
     val streamBeforeDownload: Boolean = true,
+    val doubleTapSeekSeconds: Int = 10,
     val preferredAudioLanguage: String = "",
     val preferredSubtitleLanguage: String = "",
 

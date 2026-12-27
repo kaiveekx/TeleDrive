@@ -20,6 +20,7 @@ data class DriveChannel(
     val lockedFiles: Int = 0,
     val sharedAdminEnabled: Boolean = false,
     val mirrorTargetChatId: Long? = null,
+    val mirrorStatus: String? = null,
     val isMirrorVault: Boolean = false
 ) {
 

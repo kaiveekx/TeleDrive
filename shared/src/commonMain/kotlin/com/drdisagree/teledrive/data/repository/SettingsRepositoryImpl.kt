@@ -189,6 +189,8 @@ class SettingsRepositoryImpl(
             resumePlayback = this[PreferenceKeys.RESUME_PLAYBACK] ?: defaults.resumePlayback,
             streamBeforeDownload = this[PreferenceKeys.STREAM_BEFORE_DOWNLOAD]
                 ?: defaults.streamBeforeDownload,
+            doubleTapSeekSeconds = this[PreferenceKeys.DOUBLE_TAP_SEEK_SECONDS]
+                ?: defaults.doubleTapSeekSeconds,
             preferredAudioLanguage = this[PreferenceKeys.PREFERRED_AUDIO_LANGUAGE]
                 ?: defaults.preferredAudioLanguage,
             preferredSubtitleLanguage = this[PreferenceKeys.PREFERRED_SUBTITLE_LANGUAGE]
@@ -278,6 +280,7 @@ class SettingsRepositoryImpl(
         this[PreferenceKeys.BACKGROUND_PLAYBACK] = prefs.backgroundPlayback
         this[PreferenceKeys.RESUME_PLAYBACK] = prefs.resumePlayback
         this[PreferenceKeys.STREAM_BEFORE_DOWNLOAD] = prefs.streamBeforeDownload
+        this[PreferenceKeys.DOUBLE_TAP_SEEK_SECONDS] = prefs.doubleTapSeekSeconds
         this[PreferenceKeys.PREFERRED_AUDIO_LANGUAGE] = prefs.preferredAudioLanguage
         this[PreferenceKeys.PREFERRED_SUBTITLE_LANGUAGE] = prefs.preferredSubtitleLanguage
         this[PreferenceKeys.BACKUP_NOTIFICATIONS] = prefs.backupNotifications

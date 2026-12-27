@@ -2,10 +2,14 @@ package com.drdisagree.teledrive.presentation.settings.sections
 
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Downloading
+import androidx.compose.material.icons.filled.FastForward
 import androidx.compose.material.icons.filled.Headphones
 import androidx.compose.material.icons.filled.History
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import com.drdisagree.teledrive.presentation.platform.LocalPlatformCapabilities
+import com.drdisagree.teledrive.presentation.settings.SettingsClickRow
 import com.drdisagree.teledrive.presentation.settings.SettingsGroup
 import com.drdisagree.teledrive.presentation.settings.SettingsSwitchRow
 import com.drdisagree.teledrive.presentation.settings.SettingsUiState
@@ -55,6 +59,27 @@ internal fun PlaybackSection(state: SettingsUiState, viewModel: SettingsViewMode
                 checked = prefs.resumePlayback,
                 onChange = { value ->
                     viewModel.update { it.copy(resumePlayback = value) }
+                }
+            )
+        }
+
+        add {
+            val steps = listOf(5, 10, 15, 30)
+            SettingsClickRow(
+                icon = Icons.Filled.FastForward,
+                title = "Double-tap seek step",
+                subtitle = "Tap to cycle between 5s, 10s, 15s, and 30s",
+                trailing = {
+                    Text(
+                        text = "${prefs.doubleTapSeekSeconds}s",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                },
+                onClick = {
+                    val idx = steps.indexOf(prefs.doubleTapSeekSeconds)
+                    val next = steps[(idx + 1) % steps.size]
+                    viewModel.update { it.copy(doubleTapSeekSeconds = next) }
                 }
             )
         }

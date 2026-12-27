@@ -23,6 +23,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -78,6 +79,7 @@ internal fun AccountSection(
     val activeChannel by viewModel.activeChannelEntity.collectAsStateWithLifecycle()
     val channelPerms by viewModel.channelPermissions.collectAsStateWithLifecycle()
     val mirrorPending by viewModel.mirrorPendingCount.collectAsStateWithLifecycle()
+    val mirrorProgress by viewModel.mirrorProgress.collectAsStateWithLifecycle()
     val writableChannels by viewModel.writableChannels.collectAsStateWithLifecycle()
     val loadingChannels by viewModel.loadingWritableChannels.collectAsStateWithLifecycle()
     var pendingRemove by remember { mutableStateOf<AccountSlot?>(null) }
@@ -270,7 +272,11 @@ internal fun AccountSection(
                             "Error: ${channel.mirrorLastError ?: "Check permissions"}"
 
                         mirrorPending > 0 ->
-                            "Mirroring to ${channel.mirrorTargetChatId} ($mirrorPending pending)"
+                            if (mirrorProgress.total > 0) {
+                                "Mirroring ${mirrorProgress.completed}/${mirrorProgress.total} ($mirrorPending left)"
+                            } else {
+                                "Mirroring to ${channel.mirrorTargetChatId} ($mirrorPending pending)"
+                            }
 
                         else ->
                             "Synced to ${channel.mirrorTargetChatId} (append-only)"
@@ -279,8 +285,41 @@ internal fun AccountSection(
                         viewModel.inspectDriveSafety()
                         viewModel.loadWritableChannels()
                         showSafetyWizard = true
-                    }
+                    },
+                    trailing = if (mirrorProgress.active || mirrorPending > 0) {
+                        { LoadingIndicator(modifier = Modifier.size(22.dp)) }
+                    } else null
                 )
+            }
+
+            if (channel.mirrorTargetChatId != null && (mirrorProgress.active || mirrorPending > 0)) {
+                add {
+                    if (mirrorProgress.total > 0) {
+                        LinearWavyProgressIndicator(
+                            progress = { mirrorProgress.fraction },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 8.dp)
+                        )
+                    } else {
+                        LinearWavyProgressIndicator(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 8.dp)
+                        )
+                    }
+                }
+            }
+
+            if (channel.mirrorTargetChatId != null) {
+                add {
+                    SettingsClickRow(
+                        icon = Icons.Filled.Sync,
+                        title = "Verify & sync mirror vault now",
+                        subtitle = "Re-check permissions, backfill missed files, and sync key backup",
+                        onClick = { viewModel.verifyAndBackfillMirror() }
+                    )
+                }
             }
         }
     }

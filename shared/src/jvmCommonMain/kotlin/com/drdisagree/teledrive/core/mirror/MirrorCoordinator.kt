@@ -3,22 +3,40 @@ package com.drdisagree.teledrive.core.mirror
 import com.drdisagree.teledrive.core.common.SafeLog
 import com.drdisagree.teledrive.core.crypto.DriveKeys
 import com.drdisagree.teledrive.core.crypto.KeyBackupCodec
+import com.drdisagree.teledrive.core.files.AppStoragePaths
 import com.drdisagree.teledrive.core.telegram.ChannelPermissions
 import com.drdisagree.teledrive.core.telegram.TelegramClient
 import com.drdisagree.teledrive.core.telegram.TelegramException
+import com.drdisagree.teledrive.core.telegram.TelegramUploadEvent
 import com.drdisagree.teledrive.data.local.dao.FileDao
 import com.drdisagree.teledrive.data.local.dao.FilePartDao
 import com.drdisagree.teledrive.data.local.dao.MirrorDao
 import com.drdisagree.teledrive.data.local.dao.StorageChannelDao
 import com.drdisagree.teledrive.data.local.entity.MirrorMessageMapEntity
 import com.drdisagree.teledrive.data.local.entity.MirrorOutboxEntity
+import com.drdisagree.teledrive.data.remote.telegram.RemoteFolderState
+import com.drdisagree.teledrive.data.repository.FolderStateSynchronizer
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import java.io.File
+
+data class MirrorProgress(
+    val active: Boolean = false,
+    val completed: Int = 0,
+    val total: Int = 0,
+    val pending: Int = 0
+) {
+    val fraction: Float
+        get() = if (total > 0) (completed.toFloat() / total).coerceIn(0f, 1f) else 0f
+}
 
 class MirrorCoordinator(
     private val mirrorDao: MirrorDao,
@@ -26,11 +44,23 @@ class MirrorCoordinator(
     private val fileDao: FileDao,
     private val filePartDao: FilePartDao,
     private val telegramClient: TelegramClient,
-    private val driveKeys: DriveKeys
+    private val driveKeys: DriveKeys,
+    private val storagePaths: AppStoragePaths,
+    private val folderStateSynchronizer: FolderStateSynchronizer? = null,
+    private val mirrorScheduler: MirrorScheduler = NoopMirrorScheduler
 ) {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val drainMutex = Mutex()
+
+    private val _progress = MutableStateFlow(MirrorProgress())
+    val progress: StateFlow<MirrorProgress> = _progress.asStateFlow()
+
+    init {
+        folderStateSynchronizer?.setMirrorListener { chatId ->
+            onFolderStatePushed(chatId)
+        }
+    }
 
     fun observePendingCount(chatId: Long): Flow<Int> = mirrorDao.observePendingCountForChat(chatId)
 
@@ -98,9 +128,29 @@ class MirrorCoordinator(
         return Result.success(enqueued)
     }
 
+    suspend fun verifyAndBackfill(sourceChatId: Long): Result<Int> {
+        val targetChatId = channelDao.byId(sourceChatId)?.mirrorTargetChatId
+            ?: return Result.failure(IllegalStateException("Mirror is not enabled on this drive"))
+
+        val targetPerms = telegramClient.inspectChannelPermissions(targetChatId)
+            ?: return Result.failure(IllegalStateException("Cannot reach mirror vault channel"))
+        if (!targetPerms.canPostMessages) {
+            channelDao.setMirrorStatus(sourceChatId, STATUS_ERROR, "Post Messages permission revoked")
+            return Result.failure(IllegalStateException("Post Messages permission was revoked on the mirror vault"))
+        }
+
+        val added = backfillExistingFiles(sourceChatId, targetChatId)
+        kick()
+        return Result.success(added)
+    }
+
     suspend fun disableMirror(sourceChatId: Long) {
         mirrorDao.deleteOutboxForSource(sourceChatId)
         channelDao.setMirrorConfig(sourceChatId, null, null, null)
+        if (mirrorDao.pendingCount() == 0) {
+            mirrorScheduler.cancel()
+            _progress.value = MirrorProgress()
+        }
     }
 
     suspend fun onFileUploaded(chatId: Long, fileId: String, primaryMessageId: Long) {
@@ -130,6 +180,23 @@ class MirrorCoordinator(
         kick()
     }
 
+    suspend fun onFolderStatePushed(chatId: Long) {
+        val targetChatId = channelDao.byId(chatId)?.mirrorTargetChatId ?: return
+        if (targetChatId == chatId) return
+
+        mirrorDao.deletePendingByKind(chatId, MirrorOutboxEntity.KIND_FOLDER_STATE)
+        mirrorDao.insertOutbox(
+            MirrorOutboxEntity(
+                sourceChatId = chatId,
+                targetChatId = targetChatId,
+                kind = MirrorOutboxEntity.KIND_FOLDER_STATE,
+                sourceMessageIds = "",
+                createdAt = System.currentTimeMillis()
+            )
+        )
+        kick()
+    }
+
     suspend fun onKeyBackupSaved(chatId: Long, messageId: Long) {
         val targetChatId = channelDao.byId(chatId)?.mirrorTargetChatId ?: return
         if (targetChatId == chatId) return
@@ -148,72 +215,132 @@ class MirrorCoordinator(
     }
 
     fun kick() {
+        mirrorScheduler.schedule()
         scope.launch { drainPending() }
     }
 
-    suspend fun drainPending() = drainMutex.withLock {
-        while (true) {
-            val batch = mirrorDao.pendingBatch(BATCH_SIZE)
-            if (batch.isEmpty()) break
+    suspend fun drainPending() {
+        drainPendingAndReportDone()
+    }
 
-            var madeProgress = false
-            for (entry in batch) {
-                val ids = entry.sourceMessageIds
-                    .split(',')
-                    .mapNotNull { it.trim().toLongOrNull() }
+    suspend fun drainPendingAndReportDone(): Boolean = drainMutex.withLock {
+        val initialPending = mirrorDao.pendingCount()
+        if (initialPending == 0) {
+            _progress.value = MirrorProgress()
+            return@withLock true
+        }
 
-                if (ids.isEmpty()) {
-                    mirrorDao.deleteOutbox(entry.id)
-                    madeProgress = true
-                    continue
-                }
+        var completed = 0
+        var total = initialPending
+        _progress.value = MirrorProgress(active = true, completed = 0, total = total, pending = initialPending)
 
-                try {
-                    val mapped = telegramClient.forwardMessagesCopy(
-                        fromChatId = entry.sourceChatId,
-                        toChatId = entry.targetChatId,
-                        messageIds = ids
-                    )
-                    if (mapped.isNotEmpty()) {
-                        mirrorDao.upsertMessageMap(
-                            mapped.entries.map { (src, dst) ->
-                                MirrorMessageMapEntity(
-                                    sourceChatId = entry.sourceChatId,
-                                    sourceMessageId = src,
-                                    targetChatId = entry.targetChatId,
-                                    targetMessageId = dst
-                                )
+        try {
+            while (true) {
+                val batch = mirrorDao.pendingBatch(BATCH_SIZE)
+                if (batch.isEmpty()) break
+
+                var madeProgress = false
+                for (entry in batch) {
+                    try {
+                        when (entry.kind) {
+                            MirrorOutboxEntity.KIND_FOLDER_STATE -> {
+                                mirrorFolderState(entry.sourceChatId, entry.targetChatId)
                             }
+                            else -> {
+                                val ids = entry.sourceMessageIds
+                                    .split(',')
+                                    .mapNotNull { it.trim().toLongOrNull() }
+                                if (ids.isNotEmpty()) {
+                                    val mapped = telegramClient.forwardMessagesCopy(
+                                        fromChatId = entry.sourceChatId,
+                                        toChatId = entry.targetChatId,
+                                        messageIds = ids
+                                    )
+                                    if (mapped.isNotEmpty()) {
+                                        mirrorDao.upsertMessageMap(
+                                            mapped.entries.map { (src, dst) ->
+                                                MirrorMessageMapEntity(
+                                                    sourceChatId = entry.sourceChatId,
+                                                    sourceMessageId = src,
+                                                    targetChatId = entry.targetChatId,
+                                                    targetMessageId = dst
+                                                )
+                                            }
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        mirrorDao.deleteOutbox(entry.id)
+                        completed++
+                        val remaining = mirrorDao.pendingCount()
+                        total = maxOf(total, completed + remaining)
+                        _progress.value = MirrorProgress(
+                            active = remaining > 0,
+                            completed = completed,
+                            total = total,
+                            pending = remaining
                         )
+                        if (remaining == 0) {
+                            channelDao.setMirrorStatus(entry.sourceChatId, STATUS_SYNCED, null)
+                        }
+                        madeProgress = true
+                    } catch (error: TelegramException) {
+                        val permanent = error.code in PERMANENT_ERROR_CODES
+                        val nextState = if (permanent) {
+                            MirrorOutboxEntity.STATE_FAILED_PERMANENT
+                        } else {
+                            MirrorOutboxEntity.STATE_PENDING
+                        }
+                        mirrorDao.markAttempt(entry.id, nextState, error.message)
+                        channelDao.setMirrorStatus(
+                            entry.sourceChatId,
+                            if (permanent) STATUS_ERROR else STATUS_RETRYING,
+                            error.message
+                        )
+                        SafeLog.w(TAG, "Mirror failed (${error.code}): ${error.message}")
+                        if (!permanent) return@withLock false
+                    } catch (error: Throwable) {
+                        mirrorDao.markAttempt(entry.id, MirrorOutboxEntity.STATE_PENDING, error.message)
+                        channelDao.setMirrorStatus(entry.sourceChatId, STATUS_RETRYING, error.message)
+                        SafeLog.w(TAG, "Mirror transient error", error)
+                        return@withLock false
                     }
-                    mirrorDao.deleteOutbox(entry.id)
-                    if (mirrorDao.pendingCount() == 0) {
-                        channelDao.setMirrorStatus(entry.sourceChatId, STATUS_SYNCED, null)
-                    }
-                    madeProgress = true
-                } catch (error: TelegramException) {
-                    val permanent = error.code in PERMANENT_ERROR_CODES
-                    val nextState = if (permanent) {
-                        MirrorOutboxEntity.STATE_FAILED_PERMANENT
-                    } else {
-                        MirrorOutboxEntity.STATE_PENDING
-                    }
-                    mirrorDao.markAttempt(entry.id, nextState, error.message)
-                    channelDao.setMirrorStatus(
-                        entry.sourceChatId,
-                        if (permanent) STATUS_ERROR else STATUS_RETRYING,
-                        error.message
-                    )
-                    SafeLog.w(TAG, "Mirror failed (${error.code}): ${error.message}")
-                    if (!permanent) return@withLock
-                } catch (error: Throwable) {
-                    mirrorDao.markAttempt(entry.id, MirrorOutboxEntity.STATE_PENDING, error.message)
-                    channelDao.setMirrorStatus(entry.sourceChatId, STATUS_RETRYING, error.message)
-                    SafeLog.w(TAG, "Mirror transient error", error)
-                    return@withLock
                 }
+                if (!madeProgress) break
             }
-            if (!madeProgress) break
+            return@withLock mirrorDao.pendingCount() == 0
+        } finally {
+            val remaining = mirrorDao.pendingCount()
+            _progress.value = if (remaining == 0) {
+                MirrorProgress(active = false, completed = completed, total = total, pending = 0)
+            } else {
+                MirrorProgress(active = false, completed = completed, total = total, pending = remaining)
+            }
+        }
+    }
+
+    private suspend fun mirrorFolderState(sourceChatId: Long, targetChatId: Long) {
+        val sync = folderStateSynchronizer ?: return
+        val map = mirrorDao.messageMapFor(sourceChatId, targetChatId)
+            .associate { it.sourceMessageId to it.targetMessageId }
+        val payload = sync.buildMirrorPayload(sourceChatId, map) ?: return
+
+        val staging = File(storagePaths.cacheDir, "mirror-${RemoteFolderState.FILE_NAME}")
+        staging.writeBytes(payload)
+        try {
+            telegramClient.uploadDocument(
+                chatId = targetChatId,
+                localPath = staging.absolutePath,
+                fileName = RemoteFolderState.FILE_NAME,
+                mimeType = "application/json",
+                caption = RemoteFolderState.MARKER
+            ).collect { event ->
+                if (event is TelegramUploadEvent.Completed) Unit
+            }
+        } finally {
+            staging.delete()
         }
     }
 
@@ -248,11 +375,12 @@ class MirrorCoordinator(
             count++
         }
 
-        // Also mirror latest key backup document if present in Channel 1.
+        // Mirror latest key backup document if present in Channel 1.
         runCatching {
             val page = telegramClient.fetchDocuments(sourceChatId, fromMessageId = 0L, limit = 50)
             val backupDoc = page.documents.firstOrNull { it.fileName == KeyBackupCodec.BACKUP_FILE_NAME }
             if (backupDoc != null) {
+                mirrorDao.deletePendingByKind(sourceChatId, MirrorOutboxEntity.KIND_KEY_BACKUP)
                 mirrorDao.insertOutbox(
                     MirrorOutboxEntity(
                         sourceChatId = sourceChatId,
@@ -264,6 +392,18 @@ class MirrorCoordinator(
                 )
             }
         }
+
+        // Enqueue folder tree + remapped caption overrides.
+        mirrorDao.deletePendingByKind(sourceChatId, MirrorOutboxEntity.KIND_FOLDER_STATE)
+        mirrorDao.insertOutbox(
+            MirrorOutboxEntity(
+                sourceChatId = sourceChatId,
+                targetChatId = targetChatId,
+                kind = MirrorOutboxEntity.KIND_FOLDER_STATE,
+                sourceMessageIds = "",
+                createdAt = now
+            )
+        )
 
         return count
     }

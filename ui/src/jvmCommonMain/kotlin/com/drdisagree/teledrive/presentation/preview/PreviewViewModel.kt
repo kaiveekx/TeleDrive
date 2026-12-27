@@ -198,6 +198,10 @@ class PreviewViewModel(
         .map { it.backgroundPlayback }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
 
+    val doubleTapSeekSeconds: StateFlow<Int> = settingsRepository.preferences
+        .map { it.doubleTapSeekSeconds }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 10)
+
     val preferredAudioLanguage: StateFlow<String> = settingsRepository.preferences
         .map { it.preferredAudioLanguage }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), "")

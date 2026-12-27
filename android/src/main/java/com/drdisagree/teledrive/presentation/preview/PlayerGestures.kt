@@ -61,6 +61,7 @@ fun PlayerGestureArea(
     seekEnabled: Boolean,
     dragEnabled: Boolean,
     chromeVisible: Boolean,
+    seekStepSeconds: Int = SEEK_STEP_SECONDS,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -116,7 +117,7 @@ fun PlayerGestureArea(
                         true
                     }
                 }
-                .pointerInput(Unit) {
+                .pointerInput(seekStepSeconds) {
                     detectTapGestures(
                         onTap = { tap() },
                         onDoubleTap = { offset ->
@@ -127,10 +128,11 @@ fun PlayerGestureArea(
                             val forward = offset.x >= size.width / 2f
                             seekCallback(forward)
                             val sameDirection = seekFeedback?.forward == forward
+                            val step = seekStepSeconds.coerceAtLeast(1)
                             val nextSeconds = if (sameDirection) {
-                                (seekFeedback?.seconds ?: 0) + SEEK_STEP_SECONDS
+                                (seekFeedback?.seconds ?: 0) + step
                             } else {
-                                SEEK_STEP_SECONDS
+                                step
                             }
                             seekFeedbackTick++
                             seekFeedback = SeekFeedback(
