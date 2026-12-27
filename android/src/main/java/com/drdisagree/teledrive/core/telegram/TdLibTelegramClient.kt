@@ -987,6 +987,88 @@ class TdLibTelegramClient(
         }
     }
 
+    override suspend fun addChannelAdmin(
+        chatId: Long,
+        userId: Long?,
+        phone: String?,
+        username: String?,
+        postOnly: Boolean
+    ): Result<Unit> = runCatching {
+        awaitAuthorized()
+        val targetId = resolveUserId(userId, phone, username)
+            ?: error("Could not find Telegram user. Add them in Telegram once or set a @username.")
+
+        val adminRights = TdApi.ChatAdministratorRights().apply {
+            canPostMessages = true
+            canEditMessages = !postOnly
+            canDeleteMessages = !postOnly
+        }
+        val status = TdApi.ChatMemberStatusAdministrator().apply {
+            customTitle = if (postOnly) "Mirror" else "Admin"
+            canBeEdited = true
+            rights = adminRights
+        }
+        send(TdApi.SetChatMemberStatus(chatId, TdApi.MessageSenderUser(targetId), status))
+        Unit
+    }
+
+    override suspend fun createMirrorVaultChannel(
+        title: String,
+        posterUserId: Long?,
+        posterPhone: String?,
+        posterUsername: String?
+    ): Result<StorageChannel> = runCatching {
+        awaitAuthorized()
+        val chat = send(
+            TdApi.CreateNewSupergroupChat(
+                title.ifBlank { "TeleDrive Vault" },
+                false,
+                true,
+                STORAGE_CHAT_MARKER,
+                null,
+                0,
+                false
+            )
+        )
+        addChannelAdmin(
+            chatId = chat.id,
+            userId = posterUserId,
+            phone = posterPhone,
+            username = posterUsername,
+            postOnly = true
+        ).getOrThrow()
+
+        StorageChannel(
+            chatId = chat.id,
+            title = chat.title,
+            photoPath = null,
+            documentCount = 0
+        )
+    }
+
+    private suspend fun resolveUserId(
+        userId: Long?,
+        phone: String?,
+        username: String?
+    ): Long? {
+        if (userId != null) {
+            val found = runCatching { send(TdApi.GetUser(userId)) }.getOrNull()
+            if (found != null) return found.id
+        }
+        val cleanPhone = phone?.trim()?.takeIf { it.isNotEmpty() }
+        if (cleanPhone != null) {
+            val found = runCatching { send(TdApi.SearchUserByPhoneNumber(cleanPhone, false)) }.getOrNull()
+            if (found != null) return found.id
+        }
+        val cleanUsername = username?.trim()?.removePrefix("@")?.takeIf { it.isNotEmpty() }
+        if (cleanUsername != null) {
+            val chat = runCatching { send(TdApi.SearchPublicChat(cleanUsername)) }.getOrNull()
+            val privateType = chat?.type as? TdApi.ChatTypePrivate
+            if (privateType != null) return privateType.userId
+        }
+        return null
+    }
+
     private suspend fun writeMarker(chatId: Long, description: String) {
         if (description.contains(STORAGE_CHAT_MARKER)) return
 

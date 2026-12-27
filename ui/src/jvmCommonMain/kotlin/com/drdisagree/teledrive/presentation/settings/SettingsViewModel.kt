@@ -272,6 +272,41 @@ class SettingsViewModel(
         }
     }
 
+    fun promoteSavedAccountAsAdmin(slot: AccountSlot) {
+        viewModelScope.launch {
+            val chatId = settingsRepository.preferences.first().storageChatId ?: return@launch
+            telegramClient?.addChannelAdmin(
+                chatId = chatId,
+                userId = slot.userId,
+                phone = slot.phone,
+                username = slot.username,
+                postOnly = false
+            )?.onSuccess {
+                inspectDriveSafety()
+                _messages.tryEmit(UiText.Plain("Added ${slot.label} as channel admin"))
+            }?.onFailure { error ->
+                _messages.tryEmit(UiText.Plain(error.message ?: "Failed to add admin"))
+            }
+        }
+    }
+
+    fun createMirrorVaultForAccount(slot: AccountSlot) {
+        viewModelScope.launch {
+            telegramClient?.createMirrorVaultChannel(
+                title = "TeleDrive Vault (${slot.label})",
+                posterUserId = slot.userId,
+                posterPhone = slot.phone,
+                posterUsername = slot.username
+            )?.onSuccess { created ->
+                _messages.tryEmit(
+                    UiText.Plain("Created vault '${created.title}' with Post-only access for ${slot.label}")
+                )
+            }?.onFailure { error ->
+                _messages.tryEmit(UiText.Plain(error.message ?: "Failed to create mirror vault"))
+            }
+        }
+    }
+
     fun update(transform: (UserPreferences) -> UserPreferences) {
         viewModelScope.launch {
             val previous = settingsRepository.preferences.first()

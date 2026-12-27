@@ -81,6 +81,8 @@ internal fun AccountSection(
     val loadingChannels by viewModel.loadingWritableChannels.collectAsStateWithLifecycle()
     var pendingRemove by remember { mutableStateOf<AccountSlot?>(null) }
     var showMirrorPicker by remember { mutableStateOf(false) }
+    var showAdminPicker by remember { mutableStateOf(false) }
+    var showVaultCreator by remember { mutableStateOf(false) }
 
     AccountHeader(
         photoPath = state.user?.photoPath,
@@ -235,6 +237,17 @@ internal fun AccountSection(
                 )
             }
 
+            if (savedAccounts.size > 1) {
+                add {
+                    SettingsClickRow(
+                        icon = Icons.Filled.PersonAdd,
+                        title = "Add saved account as Admin",
+                        subtitle = "Auto-promote another saved account on this channel",
+                        onClick = { showAdminPicker = true }
+                    )
+                }
+            }
+
             add {
                 SettingsClickRow(
                     icon = Icons.Filled.CloudSync,
@@ -322,6 +335,16 @@ internal fun AccountSection(
                 }
             },
             confirmButton = {
+                if (savedAccounts.size > 1) {
+                    TextButton(
+                        onClick = {
+                            showMirrorPicker = false
+                            showVaultCreator = true
+                        }
+                    ) {
+                        Text("Create Vault")
+                    }
+                }
                 if (currentTarget != null) {
                     TextButton(
                         onClick = {
@@ -337,6 +360,82 @@ internal fun AccountSection(
                 TextButton(onClick = { showMirrorPicker = false }) {
                     Text("Close")
                 }
+            }
+        )
+    }
+
+    if (showAdminPicker) {
+        val others = savedAccounts.filter { it.id != activeAccountId }
+        AlertDialog(
+            onDismissRequest = { showAdminPicker = false },
+            title = { Text("Add Saved Account as Admin") },
+            text = {
+                Column {
+                    others.forEach { slot ->
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    viewModel.promoteSavedAccountAsAdmin(slot)
+                                    showAdminPicker = false
+                                }
+                                .padding(vertical = 10.dp)
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(slot.label, style = MaterialTheme.typography.bodyLarge)
+                                slot.phone?.let {
+                                    Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = {
+                TextButton(onClick = { showAdminPicker = false }) { Text("Cancel") }
+            }
+        )
+    }
+
+    if (showVaultCreator) {
+        val others = savedAccounts.filter { it.id != activeAccountId }
+        AlertDialog(
+            onDismissRequest = { showVaultCreator = false },
+            title = { Text("Create Mirror Vault") },
+            text = {
+                Column {
+                    Text(
+                        "Run this while signed into your 2nd (Owner) account. Pick your 1st account to grant it Post-only access automatically.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(bottom = 12.dp)
+                    )
+                    others.forEach { slot ->
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    viewModel.createMirrorVaultForAccount(slot)
+                                    showVaultCreator = false
+                                }
+                                .padding(vertical = 10.dp)
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(slot.label, style = MaterialTheme.typography.bodyLarge)
+                                slot.phone?.let {
+                                    Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = {
+                TextButton(onClick = { showVaultCreator = false }) { Text("Cancel") }
             }
         )
     }

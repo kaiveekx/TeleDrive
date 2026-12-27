@@ -172,4 +172,19 @@ interface TelegramClient {
         toChatId: Long,
         messageIds: List<Long>
     ): Map<Long, Long> = emptyMap()
+
+    suspend fun addChannelAdmin(
+        chatId: Long,
+        userId: Long?,
+        phone: String?,
+        username: String?,
+        postOnly: Boolean
+    ): Result<Unit> = Result.failure(UnsupportedOperationException("Not supported"))
+
+    suspend fun createMirrorVaultChannel(
+        title: String,
+        posterUserId: Long?,
+        posterPhone: String?,
+        posterUsername: String?
+    ): Result<StorageChannel> = Result.failure(UnsupportedOperationException("Not supported"))
 }
