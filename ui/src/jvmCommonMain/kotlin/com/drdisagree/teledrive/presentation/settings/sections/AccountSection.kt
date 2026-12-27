@@ -39,6 +39,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.drdisagree.teledrive.core.account.AccountSlot
 import com.drdisagree.teledrive.presentation.settings.SettingsSwitchRow
+import com.drdisagree.teledrive.presentation.settings.dialogs.DriveSafetyWizardDialog
 import com.drdisagree.teledrive.core.telegram.TelegramConnectionState
 import com.drdisagree.teledrive.presentation.settings.SettingsClickRow
 import com.drdisagree.teledrive.presentation.settings.SettingsGroup
@@ -80,9 +81,7 @@ internal fun AccountSection(
     val writableChannels by viewModel.writableChannels.collectAsStateWithLifecycle()
     val loadingChannels by viewModel.loadingWritableChannels.collectAsStateWithLifecycle()
     var pendingRemove by remember { mutableStateOf<AccountSlot?>(null) }
-    var showMirrorPicker by remember { mutableStateOf(false) }
-    var showAdminPicker by remember { mutableStateOf(false) }
-    var showVaultCreator by remember { mutableStateOf(false) }
+    var showSafetyWizard by remember { mutableStateOf(false) }
 
     AccountHeader(
         photoPath = state.user?.photoPath,
@@ -221,6 +220,28 @@ internal fun AccountSection(
         val channel = activeChannel!!
         SettingsGroup {
             add {
+                SettingsClickRow(
+                    icon = Icons.Filled.AdminPanelSettings,
+                    title = "Backup Safety Wizard (Mode 1 & Mode 2)",
+                    subtitle = buildString {
+                        val mode1 = if (channel.sharedAdminEnabled) "Mode 1 On" else "Mode 1 Off"
+                        val mode2 = when {
+                            channel.mirrorTargetChatId == null -> "Mode 2 Off"
+                            channel.mirrorStatus == "ERROR" -> "Mode 2 Error"
+                            mirrorPending > 0 -> "Mode 2 Mirroring ($mirrorPending)"
+                            else -> "Mode 2 Synced"
+                        }
+                        append("$mode1 · $mode2 — Step-by-step setup")
+                    },
+                    onClick = {
+                        viewModel.inspectDriveSafety()
+                        viewModel.loadWritableChannels()
+                        showSafetyWizard = true
+                    }
+                )
+            }
+
+            add {
                 SettingsSwitchRow(
                     icon = Icons.Filled.AdminPanelSettings,
                     title = "Mode 1: Shared Admin backup",
@@ -228,7 +249,7 @@ internal fun AccountSection(
                         append("Share one channel with a 2nd admin account. ")
                         channelPerms?.adminCount?.let { admins ->
                             append(if (admins < 2) "Warning: only $admins admin found." else "$admins admins active.")
-                        } ?: append("Tap to verify channel admins.")
+                        } ?: append("Tap wizard above to verify/add admin.")
                     },
                     checked = channel.sharedAdminEnabled,
                     onChange = { enabled ->
@@ -237,24 +258,13 @@ internal fun AccountSection(
                 )
             }
 
-            if (savedAccounts.size > 1) {
-                add {
-                    SettingsClickRow(
-                        icon = Icons.Filled.PersonAdd,
-                        title = "Add saved account as Admin",
-                        subtitle = "Auto-promote another saved account on this channel",
-                        onClick = { showAdminPicker = true }
-                    )
-                }
-            }
-
             add {
                 SettingsClickRow(
                     icon = Icons.Filled.CloudSync,
                     title = "Mode 2: Multi-Sync Mirror",
                     subtitle = when {
                         channel.mirrorTargetChatId == null ->
-                            "Off — auto-forward uploads to Account 2's private vault"
+                            "Off — tap to launch guided Mirror Vault setup"
 
                         channel.mirrorStatus == "ERROR" ->
                             "Error: ${channel.mirrorLastError ?: "Check permissions"}"
@@ -268,175 +278,30 @@ internal fun AccountSection(
                     onClick = {
                         viewModel.inspectDriveSafety()
                         viewModel.loadWritableChannels()
-                        showMirrorPicker = true
+                        showSafetyWizard = true
                     }
                 )
             }
         }
     }
 
-    if (showMirrorPicker) {
-        val currentTarget = activeChannel?.mirrorTargetChatId
-        AlertDialog(
-            onDismissRequest = { showMirrorPicker = false },
-            title = { Text("Multi-Sync Mirror Vault") },
-            text = {
-                Column {
-                    Text(
-                        text = "Pick a separate channel owned by your 2nd account (Account 1 only needs Post Messages permission).",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(bottom = 12.dp)
-                    )
-                    if (loadingChannels) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.padding(vertical = 8.dp)
-                        ) {
-                            CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
-                            Text(" Loading channels...", style = MaterialTheme.typography.bodyMedium)
-                        }
-                    } else if (writableChannels.isEmpty()) {
-                        Text(
-                            "No other writable private channels found. Create a channel on Account 2 and add Account 1 with Post Messages permission.",
-                            style = MaterialTheme.typography.bodyMedium
-                        )
-                    } else {
-                        writableChannels.forEach { candidate ->
-                            val selected = candidate.chatId == currentTarget
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable {
-                                        viewModel.enableMirror(candidate.chatId)
-                                        showMirrorPicker = false
-                                    }
-                                    .padding(vertical = 10.dp)
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(candidate.title, style = MaterialTheme.typography.bodyLarge)
-                                    Text(
-                                        "ID: ${candidate.chatId}",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                                if (selected) {
-                                    Icon(
-                                        imageVector = Icons.Filled.CheckCircle,
-                                        contentDescription = "Selected",
-                                        tint = MaterialTheme.colorScheme.primary
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                if (savedAccounts.size > 1) {
-                    TextButton(
-                        onClick = {
-                            showMirrorPicker = false
-                            showVaultCreator = true
-                        }
-                    ) {
-                        Text("Create Vault")
-                    }
-                }
-                if (currentTarget != null) {
-                    TextButton(
-                        onClick = {
-                            viewModel.disableMirror()
-                            showMirrorPicker = false
-                        }
-                    ) {
-                        Text("Disable Mirror", color = MaterialTheme.colorScheme.error)
-                    }
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showMirrorPicker = false }) {
-                    Text("Close")
-                }
-            }
-        )
-    }
-
-    if (showAdminPicker) {
-        val others = savedAccounts.filter { it.id != activeAccountId }
-        AlertDialog(
-            onDismissRequest = { showAdminPicker = false },
-            title = { Text("Add Saved Account as Admin") },
-            text = {
-                Column {
-                    others.forEach { slot ->
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable {
-                                    viewModel.promoteSavedAccountAsAdmin(slot)
-                                    showAdminPicker = false
-                                }
-                                .padding(vertical = 10.dp)
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(slot.label, style = MaterialTheme.typography.bodyLarge)
-                                slot.phone?.let {
-                                    Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                }
-                            }
-                        }
-                    }
-                }
-            },
-            confirmButton = {},
-            dismissButton = {
-                TextButton(onClick = { showAdminPicker = false }) { Text("Cancel") }
-            }
-        )
-    }
-
-    if (showVaultCreator) {
-        val others = savedAccounts.filter { it.id != activeAccountId }
-        AlertDialog(
-            onDismissRequest = { showVaultCreator = false },
-            title = { Text("Create Mirror Vault") },
-            text = {
-                Column {
-                    Text(
-                        "Run this while signed into your 2nd (Owner) account. Pick your 1st account to grant it Post-only access automatically.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(bottom = 12.dp)
-                    )
-                    others.forEach { slot ->
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable {
-                                    viewModel.createMirrorVaultForAccount(slot)
-                                    showVaultCreator = false
-                                }
-                                .padding(vertical = 10.dp)
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(slot.label, style = MaterialTheme.typography.bodyLarge)
-                                slot.phone?.let {
-                                    Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                }
-                            }
-                        }
-                    }
-                }
-            },
-            confirmButton = {},
-            dismissButton = {
-                TextButton(onClick = { showVaultCreator = false }) { Text("Cancel") }
-            }
+    if (showSafetyWizard) {
+        DriveSafetyWizardDialog(
+            activeSlot = savedAccounts.firstOrNull { it.id == activeAccountId },
+            otherAccounts = savedAccounts.filter { it.id != activeAccountId },
+            activeChannel = activeChannel,
+            channelPerms = channelPerms,
+            writableChannels = writableChannels,
+            loadingChannels = loadingChannels,
+            onDismiss = { showSafetyWizard = false },
+            onSwitchAccount = { viewModel.switchAccount(it) },
+            onAddAccount = { viewModel.addNewAccount() },
+            onPromoteAdmin = { viewModel.promoteSavedAccountAsAdmin(it) },
+            onToggleSharedAdmin = { viewModel.setSharedAdminEnabled(it) },
+            onCreateVaultFor = { viewModel.createMirrorVaultForAccount(it) },
+            onRefreshChannels = { viewModel.loadWritableChannels() },
+            onEnableMirror = { viewModel.enableMirror(it) },
+            onDisableMirror = { viewModel.disableMirror() }
         )
     }
 
