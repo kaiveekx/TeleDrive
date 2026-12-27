@@ -152,7 +152,7 @@ class SettingsViewModel(
     fun switchAccount(accountId: String) {
         viewModelScope.launch {
             accountSwitcher.switchTo(accountId).onFailure { error ->
-                _messages.tryEmit(UiText.Dynamic(error.message ?: "Unable to switch account"))
+                _messages.tryEmit(UiText.Plain(error.message ?: "Unable to switch account"))
             }
         }
     }
@@ -160,7 +160,7 @@ class SettingsViewModel(
     fun addNewAccount() {
         viewModelScope.launch {
             accountSwitcher.addNewAccount().onFailure { error ->
-                _messages.tryEmit(UiText.Dynamic(error.message ?: "Unable to add account"))
+                _messages.tryEmit(UiText.Plain(error.message ?: "Unable to add account"))
             }
         }
     }
@@ -168,7 +168,7 @@ class SettingsViewModel(
     fun removeAccount(accountId: String) {
         viewModelScope.launch {
             accountSwitcher.removeAccount(accountId).onFailure { error ->
-                _messages.tryEmit(UiText.Dynamic(error.message ?: "Unable to remove account"))
+                _messages.tryEmit(UiText.Plain(error.message ?: "Unable to remove account"))
             }
         }
     }
