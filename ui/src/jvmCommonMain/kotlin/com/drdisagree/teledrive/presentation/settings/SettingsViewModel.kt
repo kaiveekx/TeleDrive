@@ -6,6 +6,10 @@ import com.drdisagree.teledrive.core.account.AccountSlot
 import com.drdisagree.teledrive.core.account.AccountSwitcher
 import com.drdisagree.teledrive.core.account.NoopAccountSwitcher
 import com.drdisagree.teledrive.core.common.AppError
+import com.drdisagree.teledrive.core.mirror.MirrorCoordinator
+import com.drdisagree.teledrive.core.telegram.ChannelPermissions
+import com.drdisagree.teledrive.core.telegram.StorageChannel
+import com.drdisagree.teledrive.core.telegram.TelegramClient
 import com.drdisagree.teledrive.core.common.AppResult
 import com.drdisagree.teledrive.core.files.DeleteConsentRequest
 import com.drdisagree.teledrive.core.files.SpaceCleanupScheduler
@@ -19,6 +23,8 @@ import com.drdisagree.teledrive.core.transfer.BackupGate
 import com.drdisagree.teledrive.core.transfer.MaintenanceScheduler
 import com.drdisagree.teledrive.core.transfer.TransferScheduler
 import com.drdisagree.teledrive.core.update.UpdateChecker
+import com.drdisagree.teledrive.data.local.dao.StorageChannelDao
+import com.drdisagree.teledrive.data.local.entity.StorageChannelEntity
 import com.drdisagree.teledrive.data.repository.LocalDataWiper
 import com.drdisagree.teledrive.domain.model.BackupTrigger
 import com.drdisagree.teledrive.domain.model.DriveChannel
@@ -90,12 +96,43 @@ class SettingsViewModel(
     private val transferRepository: TransferRepository,
     private val networkMonitor: NetworkMonitor,
     private val powerMonitor: PowerMonitor,
-    private val accountSwitcher: AccountSwitcher = NoopAccountSwitcher
+    private val accountSwitcher: AccountSwitcher = NoopAccountSwitcher,
+    private val storageChannelDao: StorageChannelDao? = null,
+    private val mirrorCoordinator: MirrorCoordinator? = null,
+    private val telegramClient: TelegramClient? = null
 ) : ViewModel() {
 
     val multiAccountSupported: Boolean get() = accountSwitcher.isSupported
     val savedAccounts: StateFlow<List<AccountSlot>> = accountSwitcher.accounts
     val activeAccountId: StateFlow<String> = accountSwitcher.activeAccountId
+
+    private val _channelPermissions = MutableStateFlow<ChannelPermissions?>(null)
+    val channelPermissions: StateFlow<ChannelPermissions?> = _channelPermissions.asStateFlow()
+
+    private val _writableChannels = MutableStateFlow<List<StorageChannel>>(emptyList())
+    val writableChannels: StateFlow<List<StorageChannel>> = _writableChannels.asStateFlow()
+
+    private val _loadingWritableChannels = MutableStateFlow(false)
+    val loadingWritableChannels: StateFlow<Boolean> = _loadingWritableChannels.asStateFlow()
+
+    val activeChannelEntity: StateFlow<StorageChannelEntity?> = combine(
+        settingsRepository.preferences.map { it.storageChatId }.distinctUntilChanged(),
+        storageChannelDao?.observeAll() ?: MutableStateFlow(emptyList())
+    ) { activeId, channels ->
+        activeId?.let { id -> channels.firstOrNull { it.chatId == id } }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+
+    val mirrorPendingCount: StateFlow<Int> = settingsRepository.preferences
+        .map { it.storageChatId }
+        .distinctUntilChanged()
+        .flatMapLatest { chatId ->
+            if (chatId != null && mirrorCoordinator != null) {
+                mirrorCoordinator.observePendingCount(chatId)
+            } else {
+                MutableStateFlow(0)
+            }
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 0)
 
     private val user = MutableStateFlow<TelegramUser?>(null)
 
@@ -170,6 +207,68 @@ class SettingsViewModel(
             accountSwitcher.removeAccount(accountId).onFailure { error ->
                 _messages.tryEmit(UiText.Plain(error.message ?: "Unable to remove account"))
             }
+        }
+    }
+
+    fun inspectDriveSafety() {
+        viewModelScope.launch {
+            val chatId = settingsRepository.preferences.first().storageChatId ?: return@launch
+            _channelPermissions.value = mirrorCoordinator?.inspectChannel(chatId)
+        }
+    }
+
+    fun setSharedAdminEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            val chatId = settingsRepository.preferences.first().storageChatId ?: return@launch
+            mirrorCoordinator?.setSharedAdminEnabled(chatId, enabled)
+                ?.onSuccess { perms ->
+                    if (perms != null) _channelPermissions.value = perms
+                    _messages.tryEmit(
+                        UiText.Plain(
+                            if (enabled) "Mode 1 (Shared Admin) enabled" else "Mode 1 (Shared Admin) disabled"
+                        )
+                    )
+                }
+                ?.onFailure { error ->
+                    _messages.tryEmit(UiText.Plain(error.message ?: "Could not verify admin rights"))
+                }
+        }
+    }
+
+    fun loadWritableChannels() {
+        viewModelScope.launch {
+            _loadingWritableChannels.value = true
+            try {
+                val activeId = settingsRepository.preferences.first().storageChatId
+                _writableChannels.value = telegramClient?.listWritableChannels()
+                    ?.filter { it.chatId != activeId }
+                    .orEmpty()
+            } finally {
+                _loadingWritableChannels.value = false
+            }
+        }
+    }
+
+    fun enableMirror(targetChatId: Long) {
+        viewModelScope.launch {
+            val chatId = settingsRepository.preferences.first().storageChatId ?: return@launch
+            mirrorCoordinator?.enableMirror(chatId, targetChatId)
+                ?.onSuccess { queued ->
+                    _messages.tryEmit(
+                        UiText.Plain("Mode 2 (Multi-Sync Mirror) enabled ($queued files queued)")
+                    )
+                }
+                ?.onFailure { error ->
+                    _messages.tryEmit(UiText.Plain(error.message ?: "Could not enable mirror"))
+                }
+        }
+    }
+
+    fun disableMirror() {
+        viewModelScope.launch {
+            val chatId = settingsRepository.preferences.first().storageChatId ?: return@launch
+            mirrorCoordinator?.disableMirror(chatId)
+            _messages.tryEmit(UiText.Plain("Mode 2 (Multi-Sync Mirror) disabled"))
         }
     }
 

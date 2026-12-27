@@ -12,6 +12,7 @@ import com.drdisagree.teledrive.data.local.dao.FilePartDao
 import com.drdisagree.teledrive.data.local.dao.ProxyDao
 import com.drdisagree.teledrive.data.local.dao.FolderDao
 import com.drdisagree.teledrive.data.local.dao.FolderTombstoneDao
+import com.drdisagree.teledrive.data.local.dao.MirrorDao
 import com.drdisagree.teledrive.data.local.dao.PendingDeleteDao
 import com.drdisagree.teledrive.data.local.dao.PlaybackPositionDao
 import com.drdisagree.teledrive.data.local.dao.StorageChannelDao
@@ -27,6 +28,8 @@ import com.drdisagree.teledrive.data.local.entity.FilePartEntity
 import com.drdisagree.teledrive.data.local.entity.ProxyEntity
 import com.drdisagree.teledrive.data.local.entity.FolderEntity
 import com.drdisagree.teledrive.data.local.entity.FolderTombstoneEntity
+import com.drdisagree.teledrive.data.local.entity.MirrorMessageMapEntity
+import com.drdisagree.teledrive.data.local.entity.MirrorOutboxEntity
 import com.drdisagree.teledrive.data.local.entity.PendingDeleteEntity
 import com.drdisagree.teledrive.data.local.entity.PlaybackPositionEntity
 import com.drdisagree.teledrive.data.local.entity.StorageChannelEntity
@@ -49,9 +52,11 @@ import com.drdisagree.teledrive.data.local.entity.TransferEntity
         ProxyEntity::class,
         FolderTombstoneEntity::class,
         PlaybackPositionEntity::class,
-        CaptionOverrideEntity::class
+        CaptionOverrideEntity::class,
+        MirrorOutboxEntity::class,
+        MirrorMessageMapEntity::class
     ],
-    version = 32,
+    version = 33,
     exportSchema = true
 )
 @ConstructedBy(TeleDriveDatabaseConstructor::class)
@@ -70,6 +75,7 @@ abstract class TeleDriveDatabase : RoomDatabase() {
     abstract fun folderTombstoneDao(): FolderTombstoneDao
     abstract fun playbackPositionDao(): PlaybackPositionDao
     abstract fun captionOverrideDao(): CaptionOverrideDao
+    abstract fun mirrorDao(): MirrorDao
 
     companion object {
         const val NAME = "teledrive.db"

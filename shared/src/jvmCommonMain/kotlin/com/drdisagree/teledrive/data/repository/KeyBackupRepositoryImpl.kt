@@ -2,6 +2,7 @@ package com.drdisagree.teledrive.data.repository
 
 import com.drdisagree.teledrive.core.common.AppError
 import com.drdisagree.teledrive.core.files.AppStoragePaths
+import com.drdisagree.teledrive.core.mirror.MirrorCoordinator
 import com.drdisagree.teledrive.core.common.AppResult
 import com.drdisagree.teledrive.core.common.SafeLog
 import com.drdisagree.teledrive.core.crypto.CryptoKeys
@@ -29,7 +30,8 @@ class KeyBackupRepositoryImpl(
     private val driveKeys: DriveKeys,
     private val channelDao: StorageChannelDao,
     private val settingsRepository: SettingsRepository,
-    private val manifestCodec: ManifestCodec
+    private val manifestCodec: ManifestCodec,
+    private val mirrorCoordinator: MirrorCoordinator? = null
 ) : KeyBackupRepository {
 
     override suspend fun createBackup(
@@ -130,6 +132,11 @@ class KeyBackupRepositoryImpl(
         }
 
         previous?.let { runCatching { telegramClient.deleteMessages(chatId, listOf(it.messageId)) } }
+        runCatching {
+            backupFor(chatId)?.let { latest ->
+                mirrorCoordinator?.onKeyBackupSaved(chatId, latest.messageId)
+            }
+        }
         return AppResult.Success(Unit)
     }
 

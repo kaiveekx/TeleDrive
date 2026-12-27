@@ -7,6 +7,42 @@ import com.drdisagree.teledrive.core.files.MimeTypes
 import com.drdisagree.teledrive.data.local.NameSortKey
 import com.drdisagree.teledrive.domain.model.FileCategory
 
+val MIGRATION_32_33 = object : Migration(32, 33) {
+    override fun migrate(connection: SQLiteConnection) {
+        connection.execSQL("ALTER TABLE `storage_channels` ADD COLUMN `sharedAdminEnabled` INTEGER NOT NULL DEFAULT 0")
+        connection.execSQL("ALTER TABLE `storage_channels` ADD COLUMN `mirrorTargetChatId` INTEGER")
+        connection.execSQL("ALTER TABLE `storage_channels` ADD COLUMN `mirrorStatus` TEXT")
+        connection.execSQL("ALTER TABLE `storage_channels` ADD COLUMN `mirrorLastError` TEXT")
+
+        connection.execSQL(
+            """CREATE TABLE IF NOT EXISTS `mirror_outbox` (
+                `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                `sourceChatId` INTEGER NOT NULL,
+                `targetChatId` INTEGER NOT NULL,
+                `kind` TEXT NOT NULL,
+                `fileId` TEXT,
+                `sourceMessageIds` TEXT NOT NULL,
+                `state` TEXT NOT NULL,
+                `attempts` INTEGER NOT NULL,
+                `lastError` TEXT,
+                `createdAt` INTEGER NOT NULL
+            )"""
+        )
+        connection.execSQL(
+            "CREATE INDEX IF NOT EXISTS `index_mirror_outbox_sourceChatId_targetChatId_state` ON `mirror_outbox` (`sourceChatId`, `targetChatId`, `state`)"
+        )
+        connection.execSQL(
+            """CREATE TABLE IF NOT EXISTS `mirror_message_map` (
+                `sourceChatId` INTEGER NOT NULL,
+                `sourceMessageId` INTEGER NOT NULL,
+                `targetChatId` INTEGER NOT NULL,
+                `targetMessageId` INTEGER NOT NULL,
+                PRIMARY KEY(`sourceChatId`, `sourceMessageId`, `targetChatId`)
+            )"""
+        )
+    }
+}
+
 val MIGRATION_31_32 = object : Migration(31, 32) {
     override fun migrate(connection: SQLiteConnection) {
         connection.execSQL(

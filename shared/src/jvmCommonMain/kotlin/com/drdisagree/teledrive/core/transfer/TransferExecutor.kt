@@ -12,6 +12,7 @@ import com.drdisagree.teledrive.core.files.LocalCopyDeleter
 import com.drdisagree.teledrive.core.files.OnlineOnlyFile
 import com.drdisagree.teledrive.core.files.PartialDownload
 import com.drdisagree.teledrive.core.media.ThumbnailStore
+import com.drdisagree.teledrive.core.mirror.MirrorCoordinator
 import com.drdisagree.teledrive.core.publish.PublishScheduler
 import com.drdisagree.teledrive.core.telegram.TelegramClient
 import com.drdisagree.teledrive.core.telegram.TelegramDownloadEvent
@@ -79,7 +80,8 @@ class TransferExecutor(
     private val previewUploader: PreviewUploader,
     private val localCopyDeleter: LocalCopyDeleter,
     private val uploadVerifier: UploadVerifier,
-    private val publishScheduler: PublishScheduler
+    private val publishScheduler: PublishScheduler,
+    private val mirrorCoordinator: MirrorCoordinator? = null
 ) {
 
     /**
@@ -335,6 +337,7 @@ class TransferExecutor(
                             }
 
                         finishPreview(preview, document.messageId)
+                        mirrorCoordinator?.onFileUploaded(chatId, entity.id, document.messageId)
                         if (check == UploadCheck.VERIFIED) {
                             releaseLocalCopy(transfer.type, entity, localPath, contentHash)
                         }
@@ -505,6 +508,7 @@ class TransferExecutor(
                             }
 
                             finishPreview(preview, first.messageId)
+                            mirrorCoordinator?.onFileUploaded(chatId, entity.id, first.messageId)
                             if (check == UploadCheck.VERIFIED) {
                                 releaseLocalCopy(transfer.type, entity, localPath, contentHash)
                             }

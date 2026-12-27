@@ -158,4 +158,18 @@ interface TelegramClient {
     suspend fun openChat(chatId: Long)
 
     suspend fun closeChat(chatId: Long)
+
+    suspend fun inspectChannelPermissions(chatId: Long): ChannelPermissions? = null
+
+    suspend fun listWritableChannels(): List<StorageChannel> = emptyList()
+
+    /**
+     * Server-side copies [messageIds] from [fromChatId] to [toChatId] in sorted chunks of <= 100,
+     * returning a map of `sourceMessageId -> targetMessageId`.
+     */
+    suspend fun forwardMessagesCopy(
+        fromChatId: Long,
+        toChatId: Long,
+        messageIds: List<Long>
+    ): Map<Long, Long> = emptyMap()
 }

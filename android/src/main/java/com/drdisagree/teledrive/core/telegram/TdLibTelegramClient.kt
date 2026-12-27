@@ -18,6 +18,7 @@ import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.DelicateCoroutinesApi
 import kotlinx.coroutines.Dispatchers
@@ -828,8 +829,164 @@ class TdLibTelegramClient(
         send(TdApi.GetSupergroup(supergroupId)).isOwnPrivate()
     }.getOrDefault(false)
 
-    private fun TdApi.Supergroup.isOwnPrivate(): Boolean =
-        status is TdApi.ChatMemberStatusCreator && usernames?.activeUsernames.isNullOrEmpty()
+    private fun TdApi.Supergroup.isOwnPrivate(): Boolean {
+        if (!usernames?.activeUsernames.isNullOrEmpty()) return false
+        return when (val s = status) {
+            is TdApi.ChatMemberStatusCreator -> true
+            is TdApi.ChatMemberStatusAdministrator ->
+                s.rights.canPostMessages && s.rights.canEditMessages && s.rights.canDeleteMessages
+            else -> false
+        }
+    }
+
+    override suspend fun inspectChannelPermissions(chatId: Long): ChannelPermissions? =
+        nullIfInaccessible {
+            val chat = send<TdApi.Chat>(TdApi.GetChat(chatId))
+            val type = chat.type as? TdApi.ChatTypeSupergroup ?: return@nullIfInaccessible null
+            if (!type.isChannel) return@nullIfInaccessible null
+
+            val supergroup = send(TdApi.GetSupergroup(type.supergroupId))
+            val me = send(TdApi.GetMe())
+            val member = runCatching {
+                send(TdApi.GetChatMember(chatId, TdApi.MessageSenderUser(me.id)))
+            }.getOrNull()
+            val status = member?.status ?: supergroup.status
+
+            val isCreator = status is TdApi.ChatMemberStatusCreator
+            val adminRights = (status as? TdApi.ChatMemberStatusAdministrator)?.rights
+            val admins = runCatching {
+                send(TdApi.GetChatAdministrators(chatId)).administrators.size
+            }.getOrNull()
+
+            ChannelPermissions(
+                chatId = chatId,
+                title = chat.title,
+                isCreator = isCreator,
+                isAdministrator = status is TdApi.ChatMemberStatusAdministrator,
+                canPostMessages = isCreator || (adminRights?.canPostMessages == true),
+                canEditMessages = isCreator || (adminRights?.canEditMessages == true),
+                canDeleteMessages = isCreator || (adminRights?.canDeleteMessages == true),
+                hasProtectedContent = chat.hasProtectedContent,
+                adminCount = admins
+            )
+        }
+
+    override suspend fun listWritableChannels(): List<StorageChannel> = runCatching {
+        val chatList = TdApi.ChatListMain()
+        loadEveryChat(chatList)
+        val chatIds = send(TdApi.GetChats(chatList, CHAT_LIST_LIMIT)).chatIds.toList()
+        chatIds.mapNotNull { chatId ->
+            nullIfInaccessible {
+                val chat = send<TdApi.Chat>(TdApi.GetChat(chatId))
+                val type = chat.type as? TdApi.ChatTypeSupergroup
+                    ?: return@nullIfInaccessible null
+                if (!type.isChannel) return@nullIfInaccessible null
+
+                val supergroup = send(TdApi.GetSupergroup(type.supergroupId))
+                if (!supergroup.usernames?.activeUsernames.isNullOrEmpty()) {
+                    return@nullIfInaccessible null
+                }
+
+                val canPost = when (val s = supergroup.status) {
+                    is TdApi.ChatMemberStatusCreator -> true
+                    is TdApi.ChatMemberStatusAdministrator -> s.rights.canPostMessages
+                    else -> false
+                }
+                if (!canPost) return@nullIfInaccessible null
+
+                StorageChannel(
+                    chatId = chatId,
+                    title = chat.title,
+                    photoPath = chat.photo?.small?.local?.path?.takeIf { it.isNotEmpty() },
+                    documentCount = 0
+                )
+            }
+        }
+    }.getOrDefault(emptyList())
+
+    override suspend fun forwardMessagesCopy(
+        fromChatId: Long,
+        toChatId: Long,
+        messageIds: List<Long>
+    ): Map<Long, Long> {
+        val sorted = messageIds.distinct().sorted()
+        if (sorted.isEmpty()) return emptyMap()
+
+        val result = linkedMapOf<Long, Long>()
+        for (chunk in sorted.chunked(FORWARD_BATCH_SIZE)) {
+            val forwarded = forwardChunkAndAwait(fromChatId, toChatId, chunk)
+            result.putAll(forwarded)
+        }
+        return result
+    }
+
+    private suspend fun forwardChunkAndAwait(
+        fromChatId: Long,
+        toChatId: Long,
+        chunk: List<Long>
+    ): Map<Long, Long> {
+        val pendingIds = linkedMapOf<Long, Long>()
+        val finalIds = linkedMapOf<Long, Long>()
+        val allDone = CompletableDeferred<Unit>()
+
+        val collector = scope.launch {
+            updates.collect { update ->
+                when (update) {
+                    is TdApi.UpdateMessageSendSucceeded -> {
+                        val sourceId = pendingIds.remove(update.oldMessageId)
+                        if (sourceId != null) {
+                            finalIds[sourceId] = update.message.id
+                            if (pendingIds.isEmpty()) allDone.complete(Unit)
+                        }
+                    }
+
+                    is TdApi.UpdateMessageSendFailed -> {
+                        if (pendingIds.containsKey(update.oldMessageId)) {
+                            allDone.completeExceptionally(
+                                TelegramException.from(update.error.code, update.error.message)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        try {
+            val messages = paced {
+                send(
+                    TdApi.ForwardMessages(
+                        toChatId,
+                        0L,
+                        fromChatId,
+                        chunk.toLongArray(),
+                        null,
+                        true,
+                        false
+                    )
+                )
+            }
+
+            messages.messages.forEachIndexed { index, msg ->
+                val sourceId = chunk.getOrNull(index) ?: return@forEachIndexed
+                if (msg == null) return@forEachIndexed
+                when (msg.sendingState) {
+                    is TdApi.MessageSendingStatePending -> pendingIds[msg.id] = sourceId
+                    is TdApi.MessageSendingStateFailed -> throw TelegramException(500, "Forward failed")
+                    else -> finalIds[sourceId] = msg.id
+                }
+            }
+
+            if (pendingIds.isNotEmpty()) {
+                withTimeoutOrNull(FORWARD_SEND_TIMEOUT_MS.milliseconds) {
+                    allDone.await()
+                } ?: throw TelegramException(408, "Timed out waiting for mirrored message confirmation")
+            }
+
+            return finalIds
+        } finally {
+            collector.cancel()
+        }
+    }
 
     private suspend fun writeMarker(chatId: Long, description: String) {
         if (description.contains(STORAGE_CHAT_MARKER)) return
@@ -1550,6 +1707,8 @@ class TdLibTelegramClient(
         private const val STORAGE_CHAT_TITLE = "TeleDrive"
         private const val CLOSE_WAIT_LIMIT_MS = 5_000L
         private const val PREVIEW_PRIORITY = 1
+        private const val FORWARD_BATCH_SIZE = 100
+        private const val FORWARD_SEND_TIMEOUT_MS = 30_000L
         const val STORAGE_CHAT_MARKER = "#teledrive-storage"
     }
 }

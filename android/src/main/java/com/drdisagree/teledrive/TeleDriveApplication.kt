@@ -7,6 +7,7 @@ import coil3.SingletonImageLoader
 import com.drdisagree.teledrive.core.common.AppNotifications
 import com.drdisagree.teledrive.core.common.SafeLog
 import com.drdisagree.teledrive.core.logging.DebugLogController
+import com.drdisagree.teledrive.core.mirror.MirrorCoordinator
 import com.drdisagree.teledrive.core.proxy.ProxyFailover
 import com.drdisagree.teledrive.core.telegram.ForegroundReconnector
 import com.drdisagree.teledrive.core.telegram.TelegramClient
@@ -51,6 +52,8 @@ class TeleDriveApplication : Application(), SingletonImageLoader.Factory {
 
     private val publishScheduler: PublishScheduler by inject()
 
+    private val mirrorCoordinator: MirrorCoordinator by inject()
+
     private val proxyFailover: ProxyFailover by inject()
 
     private val debugLogController: DebugLogController by inject()
@@ -89,6 +92,7 @@ class TeleDriveApplication : Application(), SingletonImageLoader.Factory {
             folderOwnershipRepair.runOnce()
             folderOwnershipRepair.refileStrayFiles()
             publishScheduler.kick()
+            mirrorCoordinator.kick()
             trashRepository.repairTrashTree()
 
             val prefs = settingsRepository.preferences.first()

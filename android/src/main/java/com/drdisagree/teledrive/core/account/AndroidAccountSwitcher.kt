@@ -7,6 +7,7 @@ import androidx.work.WorkManager
 import com.drdisagree.teledrive.core.common.SafeLog
 import com.drdisagree.teledrive.core.telegram.TelegramClient
 import com.drdisagree.teledrive.core.telegram.TelegramUser
+import com.drdisagree.teledrive.data.local.dao.MirrorDao
 import com.drdisagree.teledrive.data.local.database.TeleDriveDatabase
 import com.drdisagree.teledrive.domain.repository.TransferRepository
 import com.drdisagree.teledrive.presentation.MainActivity
@@ -24,7 +25,8 @@ class AndroidAccountSwitcher(
     private val context: Context,
     private val telegramClient: TelegramClient,
     private val database: TeleDriveDatabase,
-    private val transferRepository: TransferRepository
+    private val transferRepository: TransferRepository,
+    private val mirrorDao: MirrorDao
 ) : AccountSwitcher {
 
     private val initialRegistry = AndroidAccountRegistry.read(context)
@@ -175,8 +177,11 @@ class AndroidAccountSwitcher(
         return Result.success(Unit)
     }
 
-    private suspend fun hasActiveTransfers(): Boolean =
-        runCatching { transferRepository.observeActiveCount().first() > 0 }.getOrDefault(false)
+    private suspend fun hasActiveTransfers(): Boolean {
+        val activeTransfers = runCatching { transferRepository.observeActiveCount().first() > 0 }.getOrDefault(false)
+        val pendingMirrors = runCatching { mirrorDao.pendingCount() > 0 }.getOrDefault(false)
+        return activeTransfers || pendingMirrors
+    }
 
     private suspend fun teardownBeforeRestart() {
         runCatching { WorkManager.getInstance(context).cancelAllWork().result.get() }

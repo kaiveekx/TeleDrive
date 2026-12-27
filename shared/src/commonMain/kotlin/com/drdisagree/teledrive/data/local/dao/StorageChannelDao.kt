@@ -84,4 +84,22 @@ interface StorageChannelDao {
            WHERE chatId = :chatId AND trashedAt IS NULL AND messageId IS NOT NULL"""
     )
     suspend fun storedBytes(chatId: Long): Long
+
+    @Query("UPDATE storage_channels SET sharedAdminEnabled = :enabled WHERE chatId = :chatId")
+    suspend fun setSharedAdminEnabled(chatId: Long, enabled: Boolean)
+
+    @Query(
+        """UPDATE storage_channels
+           SET mirrorTargetChatId = :targetChatId,
+               mirrorStatus = :status,
+               mirrorLastError = :error
+           WHERE chatId = :chatId"""
+    )
+    suspend fun setMirrorConfig(chatId: Long, targetChatId: Long?, status: String?, error: String?)
+
+    @Query("UPDATE storage_channels SET mirrorStatus = :status, mirrorLastError = :error WHERE chatId = :chatId")
+    suspend fun setMirrorStatus(chatId: Long, status: String?, error: String?)
+
+    @Query("SELECT EXISTS(SELECT 1 FROM storage_channels WHERE mirrorTargetChatId = :chatId)")
+    suspend fun isMirrorTarget(chatId: Long): Boolean
 }

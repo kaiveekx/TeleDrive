@@ -3,6 +3,7 @@ package com.drdisagree.teledrive.core.transfer
 import com.drdisagree.teledrive.core.media.LocalStreamServer
 import com.drdisagree.teledrive.core.media.MediaSourceFactory
 import com.drdisagree.teledrive.core.media.StreamedFrameSource
+import com.drdisagree.teledrive.core.mirror.MirrorCoordinator
 import org.koin.core.module.dsl.singleOf
 import org.koin.dsl.module
 
@@ -16,6 +17,7 @@ val transferEngineModule = module {
     singleOf(::MediaSourceFactory)
     singleOf(::StreamedFrameSource)
     singleOf(::MissingSourceCleaner)
+    singleOf(::MirrorCoordinator)
     singleOf(::TransferExecutor)
     singleOf(::TransferQueueDrainer)
 }

@@ -19,6 +19,10 @@ data class StorageChannelEntity(
     /** Set once the starting exclusions were added, so removals stay removed. */
     val defaultsSeeded: Boolean = false,
     val remoteFileCount: Int = 0,
+    val sharedAdminEnabled: Boolean = false,
+    val mirrorTargetChatId: Long? = null,
+    val mirrorStatus: String? = null,
+    val mirrorLastError: String? = null,
     val addedAt: Long,
     val lastOpenedAt: Long
 )
