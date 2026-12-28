@@ -161,7 +161,7 @@
     <string name="common_select">Select</string>
     <string name="common_selection_count">%1$d selected</string>
     <string name="common_share">Share</string>
-    <string name="common_storage_channels">Storage channels</string>
+    <string name="common_storage_channels">Drives</string>
     <string name="common_try_again">Try again</string>
     <string name="common_upload">Upload</string>
 

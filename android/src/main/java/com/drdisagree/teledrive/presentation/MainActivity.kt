@@ -41,6 +41,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
@@ -96,8 +97,12 @@ class MainActivity : FragmentActivity() {
     private fun observeLauncherIcon() {
         lifecycleScope.launch {
             sessionEpoch
-                .flatMapLatest { settingsRepository.preferences }
-                .map { it.launcherIcon }
+                .flatMapLatest { epoch ->
+                    settingsRepository.preferences
+                        .map { it.launcherIcon }
+                        .distinctUntilChanged()
+                        .drop(if (epoch > 0) 1 else 0)
+                }
                 .distinctUntilChanged()
                 .collect { icon ->
                     withContext(Dispatchers.IO) {

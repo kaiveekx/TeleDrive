@@ -3,6 +3,9 @@ package com.drdisagree.teledrive.core.account
 import android.content.Context
 import android.content.Intent
 import android.os.Process
+import androidx.datastore.preferences.core.MutablePreferences
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.edit
 import androidx.work.WorkManager
 import com.drdisagree.teledrive.TeleDriveApplication
 import com.drdisagree.teledrive.core.common.SafeLog
@@ -11,6 +14,8 @@ import com.drdisagree.teledrive.core.telegram.TelegramUser
 import com.drdisagree.teledrive.core.transfer.MediaStoreWatcher
 import com.drdisagree.teledrive.data.local.dao.MirrorDao
 import com.drdisagree.teledrive.data.local.database.TeleDriveDatabase
+import com.drdisagree.teledrive.data.local.preferences.PreferenceKeys
+import com.drdisagree.teledrive.data.local.preferences.dataStoreForSlot
 import com.drdisagree.teledrive.domain.repository.TransferRepository
 import com.drdisagree.teledrive.presentation.MainActivity
 import kotlinx.coroutines.Dispatchers
@@ -89,6 +94,7 @@ class AndroidAccountSwitcher(
 
         withContext(NonCancellable + Dispatchers.IO) {
             teardownBeforeRestart()
+            syncSharedAppearance(current.activeAccountId, accountId)
             val updated = current.copy(
                 activeAccountId = accountId,
                 previousAccountId = null,
@@ -115,6 +121,7 @@ class AndroidAccountSwitcher(
 
         withContext(NonCancellable + Dispatchers.IO) {
             teardownBeforeRestart()
+            syncSharedAppearance(current.activeAccountId, newId)
             val updated = current.copy(
                 activeAccountId = newId,
                 previousAccountId = current.activeAccountId,
@@ -195,6 +202,35 @@ class AndroidAccountSwitcher(
             .onFailure { SafeLog.w(TAG, "Failed to close TDLib cleanly", it) }
         runCatching { database.close() }
             .onFailure { SafeLog.w(TAG, "Failed to close Room database cleanly", it) }
+    }
+
+    private suspend fun syncSharedAppearance(fromSlotId: String, toSlotId: String) {
+        if (fromSlotId == toSlotId) return
+        runCatching {
+            val source = dataStoreForSlot(context, fromSlotId).data.first()
+            val targetStore = dataStoreForSlot(context, toSlotId)
+            targetStore.edit { prefs ->
+                copyPref(source, prefs, PreferenceKeys.THEME)
+                copyPref(source, prefs, PreferenceKeys.LANGUAGE)
+                copyPref(source, prefs, PreferenceKeys.LAUNCHER_ICON)
+                copyPref(source, prefs, PreferenceKeys.DYNAMIC_COLOR)
+                copyPref(source, prefs, PreferenceKeys.THEME_COLOR)
+                copyPref(source, prefs, PreferenceKeys.THEME_STYLE)
+                copyPref(source, prefs, PreferenceKeys.PURE_BLACK)
+                copyPref(source, prefs, PreferenceKeys.LIQUID_GLASS)
+                copyPref(source, prefs, PreferenceKeys.LIQUID_GLASS_BATTERY_SAVER)
+                copyPref(source, prefs, PreferenceKeys.DOUBLE_TAP_SEEK_SECONDS)
+            }
+        }.onFailure { SafeLog.w(TAG, "Failed to sync appearance preferences", it) }
+    }
+
+    private fun <T> copyPref(
+        source: Preferences,
+        target: MutablePreferences,
+        key: Preferences.Key<T>
+    ) {
+        val value = source[key] ?: return
+        target[key] = value
     }
 
     private suspend fun reloadOrRestart() {

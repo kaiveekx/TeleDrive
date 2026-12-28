@@ -14,6 +14,7 @@ import android.media.ThumbnailUtils
 import android.os.Build
 import android.os.ParcelFileDescriptor
 import android.util.Size
+import com.drdisagree.teledrive.core.account.AndroidAccountRegistry
 import com.drdisagree.teledrive.core.crypto.CryptoKeys
 import com.drdisagree.teledrive.core.crypto.DriveKeys
 import com.drdisagree.teledrive.core.crypto.StreamCrypto
@@ -100,9 +101,13 @@ class AndroidThumbnailStore(
                     thumbnailDao.touch(fileId, System.currentTimeMillis())
                     val raw = file.readBytes()
                     return if (cached.encrypted) {
-                        runCatching {
+                        val decrypted = runCatching {
                             streamCrypto.decryptBytes(thumbnailKey(), raw)
                         }.getOrNull()
+                        if (decrypted != null) return decrypted
+                        runCatching { file.delete() }
+                        thumbnailDao.delete(fileId)
+                        null
                     } else raw
                 }
 
@@ -268,7 +273,8 @@ class AndroidThumbnailStore(
             streamCrypto.encryptBytes(thumbnailKey(), thumbnail)
         } else thumbnail
 
-        val dir = File(context.cacheDir, "thumbnails").apply { mkdirs() }
+        val slotDir = AndroidAccountRegistry.activeSlot(context)
+        val dir = File(context.cacheDir, "thumbnails/$slotDir").apply { mkdirs() }
         val target = File(dir, "$fileId.thumb")
         runCatching { target.writeBytes(stored) }.onFailure { return thumbnail }
 
